@@ -24,9 +24,11 @@ const variantes = [
   { key: "Prensa", desc: "Etiqueta para medios de comunicacion" },
   { key: "Protocolo", desc: "Etiqueta para personal de protocolo" },
   { key: "Director (a)", desc: "Etiqueta para directores y directoras" },
+  { key: "Encargado (a)", desc: "Etiqueta para encargados y encargadas" },
   { key: "Regidor (a)", desc: "Etiqueta para regidores y regidoras" },
   { key: "Oferente", desc: "Etiqueta para participantes oferentes" },
   { key: "Junta de vecinos", desc: "Etiqueta para representantes comunitarios" },
+  { key: "Pastor (a)", desc: "Etiqueta para pastores y pastoras" },
 ] as const;
 
 function Etiquetas() {
