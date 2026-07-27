@@ -54,6 +54,7 @@ function route(string $method, string $path, Database $db): void { if (padron_ro
     if ($method === 'POST' && $path === '/api/events') { require_role($user,[ROLE_EVENTOS]); create_event($db); return; }
     if (preg_match('#^/api/events/([^/]+)$#',$path,$m) && $method==='GET') { require_role($user,[ROLE_EVENTOS]); $ev=event_by_id($db,$m[1]); $ev ? Response::json($ev) : Response::error('Evento no encontrado',404); return; }
     if (preg_match('#^/api/events/([^/]+)$#',$path,$m) && $method==='PATCH') { require_role($user,[ROLE_EVENTOS]); update_event($db,$m[1]); return; }
+    if (preg_match('#^/api/events/([^/]+)/guests/import$#',$path,$m) && $method==='POST') { require_role($user,[ROLE_EVENTOS]); import_guests($db,$m[1]); return; }
     if (preg_match('#^/api/events/([^/]+)/guests$#',$path,$m)) { require_role($user,[ROLE_EVENTOS]); if ($method==='GET') guests($db,$m[1]); elseif ($method==='POST') create_guest($db,$m[1],false); return; }
     if (preg_match('#^/api/events/([^/]+)/walk-ins$#',$path,$m) && $method==='POST') { require_role($user,[ROLE_EVENTOS]); create_guest($db,$m[1],true); return; }
     if ($method==='GET' && $path==='/api/guests') { require_role($user,[ROLE_EVENTOS]); guests($db,null); return; }
@@ -84,6 +85,39 @@ function guest_select(): string { return 'SELECT g.*,gt.name AS type_name FROM g
 function guests(Database $db,?string $eventId): void { $sql=guest_select(); $p=[]; if($eventId){$sql.=' WHERE g.event_id=?';$p[]=$eventId;} Response::json(array_map('guest_row',$db->all($sql.' ORDER BY g.name',$p))); }
 function guest_type_id(Database $db,string $name): string { $r=$db->one('SELECT id FROM guest_types WHERE name=?',[$name]); if($r)return $r['id']; $id=new_id('gt_'); $db->execute('INSERT INTO guest_types (id,name,color,sort_order) VALUES (?,?,?,?)',[$id,$name,'#1d4ed8',100]); return $id; }
 function create_guest(Database $db,string $eventId,bool $walkIn): void { $d=request_json(); if(!event_by_id($db,$eventId)){Response::error('Evento no encontrado',404);return;} $name=str_input($d,'nombre'); if(!$name){Response::error('El nombre es obligatorio',422);return;} $doc=normalize_doc(str_input($d,'cedula','')); if(!$doc){Response::error('La cedula o documento es obligatorio',422);return;} $email=str_input($d,'correo',''); if($email&&!valid_email($email)){Response::error('El correo del invitado no es valido',422);return;} if($db->one('SELECT id FROM guests WHERE event_id=? AND document_id=?',[$eventId,$doc])){Response::error('Este invitado ya esta registrado en este evento',409);return;} $confirmation=str_input($d,'confirmacion',$walkIn?'aceptado':'pendiente'); if(!in_array($confirmation,['aceptado','tentativo','rechazado','pendiente'],true)){Response::error('Confirmacion invalida',422);return;} $id=new_id($walkIn?'walk_':'g_'); $type=$walkIn?str_input($d,'tipo','Protocolo'):str_input($d,'tipo','Estandar'); $db->execute('INSERT INTO guests (id,event_id,guest_type_id,name,document_id,position,institution,email,confirmation,arrival_at,is_walk_in) VALUES (?,?,?,?,?,?,?,?,?,?,?)',[$id,$eventId,guest_type_id($db,$type),$name,$doc,str_input($d,'cargo',''),str_input($d,'institucion',''),$email,$confirmation,$walkIn?now_sql():str_input($d,'llegada'),$walkIn?1:0]); Response::json(guest_row($db->one(guest_select().' WHERE g.id=?',[$id])),201); }
+function import_guests(Database $db,string $eventId): void {
+  if(!event_by_id($db,$eventId)){Response::error('Evento no encontrado',404);return;}
+  $d=request_json();
+  $rows=$d['invitados']??[];
+  if(!is_array($rows)||!$rows){Response::error('No hay invitados validos para importar',422);return;}
+  if(count($rows)>2000){Response::error('El archivo supera el limite de 2000 invitados por importacion',422);return;}
+  $inserted=0;$skipped=0;$errors=[];$seen=[];
+  $db->pdo()->beginTransaction();
+  try{
+    foreach($rows as $i=>$row){
+      if(!is_array($row)){ $skipped++; $errors[]=['fila'=>$i+1,'motivo'=>'Fila invalida']; continue; }
+      $name=trim((string)($row['nombre']??''));
+      $doc=normalize_doc((string)($row['cedula']??''));
+      if($name===''||$doc===''){ $skipped++; $errors[]=['fila'=>$i+1,'motivo'=>'Nombre o cedula vacio']; continue; }
+      $key=$eventId.'|'.$doc;
+      if(isset($seen[$key])||$db->one('SELECT id FROM guests WHERE event_id=? AND document_id=?',[$eventId,$doc])){ $skipped++; $errors[]=['fila'=>$i+1,'motivo'=>'Invitado duplicado en este evento']; continue; }
+      $email=trim((string)($row['correo']??''));
+      if($email!==''&&!valid_email($email)){ $skipped++; $errors[]=['fila'=>$i+1,'motivo'=>'Correo invalido']; continue; }
+      $confirmation=trim((string)($row['confirmacion']??'pendiente'))?:'pendiente';
+      if(!in_array($confirmation,['aceptado','tentativo','rechazado','pendiente'],true))$confirmation='pendiente';
+      $type=trim((string)($row['tipo']??'Estandar'))?:'Estandar';
+      $db->execute('INSERT INTO guests (id,event_id,guest_type_id,name,document_id,position,institution,email,confirmation,arrival_at,is_walk_in) VALUES (?,?,?,?,?,?,?,?,?,?,0)',[
+        new_id('g_'),$eventId,guest_type_id($db,$type),$name,$doc,trim((string)($row['cargo']??'')),trim((string)($row['institucion']??'')),$email,$confirmation,null
+      ]);
+      $seen[$key]=true;$inserted++;
+    }
+    $db->pdo()->commit();
+  }catch(Throwable $e){
+    $db->pdo()->rollBack();
+    throw $e;
+  }
+  Response::json(['total'=>count($rows),'insertados'=>$inserted,'omitidos'=>$skipped,'errores'=>array_slice($errors,0,25)],201);
+}
 function check_guest(Database $db,string $guestId,bool $in): void { $d=request_json(); $guest=$db->one('SELECT id,arrival_at,departure_at FROM guests WHERE id=?',[$guestId]); if(!$guest){Response::error('Invitado no encontrado',404);return;} if($in&&$guest['arrival_at']){Response::error('Este invitado ya tiene entrada registrada',409);return;} if(!$in&&!$guest['arrival_at']){Response::error('No se puede registrar salida sin una entrada previa',409);return;} if(!$in&&$guest['departure_at']){Response::error('Este invitado ya tiene salida registrada',409);return;} $sessionId=str_input($d,'sesionId'); if($sessionId&&!$db->one('SELECT id FROM event_sessions WHERE id=?',[$sessionId])){Response::error('Sesion no encontrada',404);return;} $time=now_sql(); $db->execute('UPDATE guests SET '.($in?'arrival_at':'departure_at').'=? WHERE id=?',[$time,$guestId]); $db->execute('INSERT INTO attendance_logs (id,guest_id,event_session_id,action,happened_at) VALUES (?,?,?,?,?)',[new_id('att_'),$guestId,$sessionId,$in?'entrada':'salida',$time]); Response::json(['updated'=>true,$in?'llegada':'salida'=>$time]); }
 function visitor_select(): string { return 'SELECT v.*,vs.id visit_id,vs.area,vs.reason,vs.entry_at,vs.exit_at,(SELECT COUNT(*) FROM companions c WHERE c.visit_id=vs.id) companions_count FROM visits vs JOIN visitors v ON v.id=vs.visitor_id'; }
 function visitors(Database $db): void { $s=$_GET['status']??'todos'; $where=$s==='dentro'?' WHERE vs.exit_at IS NULL':($s==='fuera'?' WHERE vs.exit_at IS NOT NULL':''); Response::json(array_map('visitor_row',$db->all(visitor_select().$where.' ORDER BY vs.entry_at DESC'))); }

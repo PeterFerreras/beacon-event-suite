@@ -54,6 +54,15 @@ export type Guest = {
   salida?: string | null;
   esVisitante?: boolean;
 };
+export type GuestImportRow = Partial<
+  Pick<Guest, "nombre" | "cedula" | "cargo" | "institucion" | "correo" | "tipo" | "confirmacion">
+>;
+export type GuestImportResult = {
+  total: number;
+  insertados: number;
+  omitidos: number;
+  errores: { fila: number; motivo: string }[];
+};
 export type DashboardStats = {
   visitantesHoy: number;
   eventosActivos: number;
@@ -232,6 +241,11 @@ export const apiClient = {
   guests: (eventId?: string) => api<Guest[]>(eventId ? `/events/${eventId}/guests` : "/guests"),
   createGuest: (eventId: string, payload: Partial<Guest>) =>
     api<Guest>(`/events/${eventId}/guests`, { method: "POST", body: JSON.stringify(payload) }),
+  importGuests: (eventId: string, invitados: GuestImportRow[]) =>
+    api<GuestImportResult>(`/events/${eventId}/guests/import`, {
+      method: "POST",
+      body: JSON.stringify({ invitados }),
+    }),
   createWalkIn: (eventId: string, payload: Partial<Guest>) =>
     api<Guest>(`/events/${eventId}/walk-ins`, { method: "POST", body: JSON.stringify(payload) }),
   updateConfirmation: (id: string, confirmacion: GuestConfirmation) =>

@@ -4,16 +4,17 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   Clock,
+  FileSpreadsheet,
   Loader2,
   LogIn,
   Mail,
   Plus,
   Printer,
   Search,
-  Send,
   Upload,
   X,
 } from "lucide-react";
+import * as XLSX from "xlsx";
 import { PageHeader } from "@/components/common/PageHeader";
 import { BadgePrintModal, type BadgeData } from "@/components/labels/BadgePrintModal";
 import { Badge } from "@/components/ui/badge";
@@ -44,7 +45,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { apiClient, type GuestConfirmation } from "@/lib/api";
+import { apiClient, type GuestConfirmation, type GuestImportRow } from "@/lib/api";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/_app/invitados")({
@@ -69,6 +70,103 @@ const emptyGuestForm = {
   confirmacion: "pendiente" as GuestConfirmation,
 };
 
+const importableFields = ["nombre", "cedula", "cargo", "institucion", "correo", "tipo", "confirmacion"] as const;
+type ImportableField = (typeof importableFields)[number];
+
+type ImportPreview = {
+  rows: GuestImportRow[];
+  columns: Partial<Record<ImportableField, string>>;
+  ignored: string[];
+  sheets: string[];
+};
+
+const headerAliases: Record<ImportableField, string[]> = {
+  nombre: ["nombre", "nombres", "nombre completo", "invitado", "persona"],
+  cedula: ["cedula", "cedula documento", "documento", "identificacion", "identidad", "dni"],
+  cargo: ["cargo", "puesto", "posicion", "funcion"],
+  institucion: ["institucion", "institucion empresa", "empresa", "entidad", "organizacion"],
+  correo: ["correo", "email", "e mail", "correo electronico"],
+  tipo: ["tipo", "categoria", "tipo invitado"],
+  confirmacion: ["confirmacion", "estado", "estatus"],
+};
+
+function normalizeHeader(value: unknown) {
+  return String(value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9]+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function mapHeader(value: unknown): ImportableField | null {
+  const normalized = normalizeHeader(value);
+  if (!normalized) return null;
+  const entry = importableFields.find((field) => headerAliases[field].includes(normalized));
+  return entry ?? null;
+}
+
+function normalizeConfirmation(value: unknown): GuestConfirmation | undefined {
+  const normalized = normalizeHeader(value);
+  if (!normalized) return undefined;
+  if (["aceptado", "aceptada", "confirmado", "confirmada", "si"].includes(normalized)) return "aceptado";
+  if (["tentativo", "tentativa"].includes(normalized)) return "tentativo";
+  if (["rechazado", "rechazada", "no"].includes(normalized)) return "rechazado";
+  if (["pendiente"].includes(normalized)) return "pendiente";
+  return undefined;
+}
+
+function cellText(value: unknown) {
+  if (value === null || value === undefined) return "";
+  return String(value).trim();
+}
+
+async function parseGuestWorkbook(file: File): Promise<ImportPreview> {
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: "array", cellDates: false });
+  const rows: GuestImportRow[] = [];
+  const columns: Partial<Record<ImportableField, string>> = {};
+  const ignored = new Set<string>();
+  const sheets: string[] = [];
+
+  for (const sheetName of workbook.SheetNames) {
+    const sheet = workbook.Sheets[sheetName];
+    const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: "", raw: false });
+    const headerIndex = matrix.findIndex((row) => row.some((cell) => mapHeader(cell)));
+    if (headerIndex < 0) continue;
+    sheets.push(sheetName);
+    const headers = matrix[headerIndex];
+    const indexes = new Map<number, ImportableField>();
+    headers.forEach((header, index) => {
+      const field = mapHeader(header);
+      const label = cellText(header);
+      if (field) {
+        indexes.set(index, field);
+        columns[field] = label || field;
+      } else if (label) {
+        ignored.add(label);
+      }
+    });
+
+    for (const row of matrix.slice(headerIndex + 1)) {
+      const item: GuestImportRow = {};
+      indexes.forEach((field, index) => {
+        const value = cellText(row[index]);
+        if (!value) return;
+        if (field === "confirmacion") {
+          const confirmation = normalizeConfirmation(value);
+          if (confirmation) item.confirmacion = confirmation;
+          return;
+        }
+        item[field] = value;
+      });
+      if (item.nombre || item.cedula) rows.push(item);
+    }
+  }
+
+  return { rows, columns, ignored: Array.from(ignored), sheets };
+}
+
 function Invitados() {
   const queryClient = useQueryClient();
   const { data: events = [] } = useQuery({ queryKey: ["events"], queryFn: apiClient.events });
@@ -79,7 +177,14 @@ function Invitados() {
   const [guestOpen, setGuestOpen] = useState(false);
   const [guestForm, setGuestForm] = useState(emptyGuestForm);
   const [buscandoPadron, setBuscandoPadron] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importEventId, setImportEventId] = useState("");
+  const [importFileName, setImportFileName] = useState("");
+  const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
+  const [importError, setImportError] = useState("");
+  const [parsingImport, setParsingImport] = useState(false);
   const ev = events.find((e) => e.id === evId);
+  const importEvent = events.find((e) => e.id === importEventId);
 
   const { data: guestList = [], isLoading } = useQuery({
     queryKey: ["guests", evId],
@@ -90,6 +195,10 @@ function Invitados() {
   useEffect(() => {
     if (!evId && events[0]) setEvId(events[0].id);
   }, [evId, events]);
+
+  useEffect(() => {
+    if (!importEventId && evId) setImportEventId(evId);
+  }, [evId, importEventId]);
 
   function invalidateGuests() {
     queryClient.invalidateQueries({ queryKey: ["guests", evId] });
@@ -111,6 +220,23 @@ function Invitados() {
     },
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "No se pudo registrar el invitado"),
+  });
+
+  const importGuests = useMutation({
+    mutationFn: () => apiClient.importGuests(importEventId, importPreview?.rows ?? []),
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ["guests", importEventId] });
+      queryClient.invalidateQueries({ queryKey: ["events"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      if (importEventId === evId) queryClient.invalidateQueries({ queryKey: ["guests", evId] });
+      setEvId(importEventId);
+      setImportOpen(false);
+      setImportPreview(null);
+      setImportFileName("");
+      toast.success(`Importacion completada: ${result.insertados} agregados, ${result.omitidos} omitidos`);
+    },
+    onError: (error) =>
+      toast.error(error instanceof Error ? error.message : "No se pudo importar el archivo"),
   });
 
   const updateConfirmation = useMutation({
@@ -176,6 +302,54 @@ function Invitados() {
     consultarPadron();
   }
 
+  async function handleImportFile(file: File | null) {
+    setImportError("");
+    setImportPreview(null);
+    setImportFileName(file?.name ?? "");
+    if (!file) return;
+    if (!/\.(xlsx|xls|csv)$/i.test(file.name)) {
+      setImportError("Seleccione un archivo de Excel o CSV valido.");
+      return;
+    }
+    setParsingImport(true);
+    try {
+      const preview = await parseGuestWorkbook(file);
+      if (!preview.rows.length) {
+        setImportError("No se encontraron filas con datos de invitados en el archivo.");
+        return;
+      }
+      if (!preview.columns.nombre || !preview.columns.cedula) {
+        setImportError("El archivo debe tener al menos columnas de nombre y cedula/documento.");
+        return;
+      }
+      setImportPreview(preview);
+    } catch {
+      setImportError("No se pudo leer el archivo. Verifique que sea un Excel valido.");
+    } finally {
+      setParsingImport(false);
+    }
+  }
+
+  function openImportDialog() {
+    setImportEventId(evId || events[0]?.id || "");
+    setImportPreview(null);
+    setImportFileName("");
+    setImportError("");
+    setImportOpen(true);
+  }
+
+  function submitImport() {
+    if (!importEventId) {
+      toast.error("Seleccione el evento para importar los invitados");
+      return;
+    }
+    if (!importPreview?.rows.length) {
+      toast.error("Seleccione un archivo con invitados validos");
+      return;
+    }
+    importGuests.mutate();
+  }
+
   function submitGuest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!evId) {
@@ -196,10 +370,10 @@ function Invitados() {
         subtitle="Administre confirmaciones tipo Outlook e imprima etiquetas de invitados."
         actions={
           <>
-            {/* <Button variant="outline">
+            <Button variant="outline" onClick={openImportDialog} disabled={!events.length}>
               <Upload className="mr-2 h-4 w-4" /> Importar
             </Button>
-            <Button variant="outline" onClick={() => sendInvitation()}>
+            {/* <Button variant="outline" onClick={() => sendInvitation()}>
               <Send className="mr-2 h-4 w-4" /> Enviar citas
             </Button> */}
             <Button
@@ -347,6 +521,138 @@ function Invitados() {
         </CardContent>
       </Card>
 
+      <Dialog open={importOpen} onOpenChange={setImportOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Importar invitados</DialogTitle>
+            <DialogDescription>
+              Cargue un archivo de Excel y seleccione el evento al que se agregaran los invitados.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid gap-5">
+            <div>
+              <Label>Evento destino</Label>
+              <Select value={importEventId} onValueChange={setImportEventId}>
+                <SelectTrigger className="mt-1.5">
+                  <SelectValue placeholder="Seleccione evento" />
+                </SelectTrigger>
+                <SelectContent>
+                  {events.map((e) => (
+                    <SelectItem key={e.id} value={e.id}>
+                      {e.nombre}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <label className="flex cursor-pointer flex-col items-center justify-center rounded-[var(--radius)] border border-dashed border-primary/40 bg-primary/5 px-6 py-8 text-center transition hover:bg-primary/10">
+              <FileSpreadsheet className="mb-3 h-9 w-9 text-primary" />
+              <span className="text-sm font-semibold text-foreground">
+                {importFileName || "Seleccione un archivo Excel"}
+              </span>
+              <span className="mt-1 text-xs text-muted-foreground">
+                Se aceptan .xlsx, .xls o .csv. Las columnas no reconocidas se omiten.
+              </span>
+              <Input
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                className="sr-only"
+                onChange={(event) => handleImportFile(event.target.files?.[0] ?? null)}
+              />
+            </label>
+
+            {parsingImport && (
+              <div className="flex items-center gap-2 rounded-[var(--radius)] border bg-card px-4 py-3 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" /> Leyendo archivo...
+              </div>
+            )}
+
+            {importError && (
+              <div className="rounded-[var(--radius)] border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+                {importError}
+              </div>
+            )}
+
+            {importPreview && (
+              <div className="grid gap-4 rounded-[var(--radius)] border bg-card p-4">
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <div className="text-xs uppercase tracking-widest text-muted-foreground">Evento</div>
+                    <div className="mt-1 font-medium">{importEvent?.nombre ?? "Sin seleccionar"}</div>
+                  </div>
+                  <div>
+                    <div className="text-xs uppercase tracking-widest text-muted-foreground">Filas validas</div>
+                    <div className="mt-1 text-2xl font-semibold">{importPreview.rows.length}</div>
+                  </div>
+                  <div>
+                    <div className="text-xs uppercase tracking-widest text-muted-foreground">Hojas leidas</div>
+                    <div className="mt-1 font-medium">{importPreview.sheets.join(", ")}</div>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-2 text-sm font-medium">Columnas asociadas</div>
+                  <div className="flex flex-wrap gap-2">
+                    {importableFields.map((field) =>
+                      importPreview.columns[field] ? (
+                        <Badge key={field} variant="outline" className="border-primary/40 bg-primary/10">
+                          {field}: {importPreview.columns[field]}
+                        </Badge>
+                      ) : null,
+                    )}
+                  </div>
+                  {importPreview.ignored.length > 0 && (
+                    <div className="mt-2 text-xs text-muted-foreground">
+                      Omitidas: {importPreview.ignored.slice(0, 8).join(", ")}
+                      {importPreview.ignored.length > 8 ? "..." : ""}
+                    </div>
+                  )}
+                </div>
+
+                <div className="max-h-48 overflow-auto rounded-[var(--radius)] border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Nombre</TableHead>
+                        <TableHead>Cedula</TableHead>
+                        <TableHead>Institucion</TableHead>
+                        <TableHead>Cargo</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {importPreview.rows.slice(0, 5).map((row, index) => (
+                        <TableRow key={`${row.cedula ?? row.nombre}-${index}`}>
+                          <TableCell>{row.nombre}</TableCell>
+                          <TableCell className="font-mono text-xs">{row.cedula}</TableCell>
+                          <TableCell>{row.institucion ?? "-"}</TableCell>
+                          <TableCell>{row.cargo ?? "-"}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => setImportOpen(false)}>
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              className="bg-accent text-accent-foreground hover:opacity-90"
+              onClick={submitImport}
+              disabled={!importPreview?.rows.length || !importEventId || importGuests.isPending}
+            >
+              {importGuests.isPending ? "Importando..." : "Agregar invitados"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={guestOpen} onOpenChange={setGuestOpen}>
         <DialogContent className="max-w-xl">
           <DialogHeader>
@@ -448,6 +754,8 @@ function Invitados() {
                     <SelectItem value="Regidor (a)">REGIDOR (A)</SelectItem>
                     <SelectItem value="Oferente">OFERENTE</SelectItem>
                     <SelectItem value="Junta de vecinos">JUNTA DE VECINOS</SelectItem>
+                    <SelectItem value="Encargado (a)">ENCARGADO (A)</SelectItem>
+                    <SelectItem value="Pastor (a)">PASTOR (A)</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
