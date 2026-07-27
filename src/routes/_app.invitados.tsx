@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
+import { GuestImportDialog } from "@/components/events/GuestImportDialog";
 import { BadgePrintModal, type BadgeData } from "@/components/labels/BadgePrintModal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -45,6 +46,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { apiClient, type GuestConfirmation } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/_app/invitados")({
@@ -68,8 +70,10 @@ const emptyGuestForm = {
   tipo: "Estandar",
   confirmacion: "pendiente" as GuestConfirmation,
 };
+const GUESTS_PER_PAGE = 50;
 
 function Invitados() {
+  const { can } = useAuth();
   const queryClient = useQueryClient();
   const { data: events = [] } = useQuery({ queryKey: ["events"], queryFn: apiClient.events });
   const [evId, setEvId] = useState("");
@@ -77,8 +81,10 @@ function Invitados() {
   const [badge, setBadge] = useState<BadgeData | null>(null);
   const [badgeOpen, setBadgeOpen] = useState(false);
   const [guestOpen, setGuestOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [guestForm, setGuestForm] = useState(emptyGuestForm);
   const [buscandoPadron, setBuscandoPadron] = useState(false);
+  const [page, setPage] = useState(1);
   const ev = events.find((e) => e.id === evId);
 
   const { data: guestList = [], isLoading } = useQuery({
@@ -140,9 +146,24 @@ function Invitados() {
       ),
     [guestList, q],
   );
+  const totalPages = Math.max(1, Math.ceil(list.length / GUESTS_PER_PAGE));
+  const pagedList = useMemo(
+    () => list.slice((page - 1) * GUESTS_PER_PAGE, page * GUESTS_PER_PAGE),
+    [list, page],
+  );
+
+  useEffect(() => {
+    setPage(1);
+  }, [evId, q]);
+
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
 
   const sendInvitation = (id?: string) =>
-    toast.success(id ? "Cita enviada por correo" : `Citas enviadas por correo: ${list.length} invitados`);
+    toast.success(
+      id ? "Cita enviada por correo" : `Citas enviadas por correo: ${list.length} invitados`,
+    );
 
   function setGuestField(field: keyof typeof guestForm, value: string) {
     setGuestForm((current) => ({ ...current, [field]: value }));
@@ -196,16 +217,20 @@ function Invitados() {
         subtitle="Administre confirmaciones tipo Outlook e imprima etiquetas de invitados."
         actions={
           <>
-            {/* <Button variant="outline">
+            <Button
+              variant="outline"
+              onClick={() => setImportOpen(true)}
+              disabled={!evId || !can("guests.import")}
+            >
               <Upload className="mr-2 h-4 w-4" /> Importar
             </Button>
-            <Button variant="outline" onClick={() => sendInvitation()}>
+            {/* <Button variant="outline" onClick={() => sendInvitation()}>
               <Send className="mr-2 h-4 w-4" /> Enviar citas
             </Button> */}
             <Button
               className="bg-accent text-accent-foreground hover:opacity-90"
               onClick={() => setGuestOpen(true)}
-              disabled={!evId}
+              disabled={!evId || !can("guests.create")}
             >
               <Plus className="mr-2 h-4 w-4" /> Agregar invitado
             </Button>
@@ -266,7 +291,7 @@ function Invitados() {
                   </TableCell>
                 </TableRow>
               )}
-              {list.map((g) => (
+              {pagedList.map((g) => (
                 <TableRow key={g.id}>
                   <TableCell>
                     <div className="font-medium text-foreground">{g.nombre}</div>
@@ -277,7 +302,9 @@ function Invitados() {
                   <TableCell>
                     <Badge
                       variant="outline"
-                      className={g.tipo === "VIP" ? "border-accent/40 bg-accent/10 text-accent" : ""}
+                      className={
+                        g.tipo === "VIP" ? "border-accent/40 bg-accent/10 text-accent" : ""
+                      }
                     >
                       {g.tipo}
                     </Badge>
@@ -289,7 +316,10 @@ function Invitados() {
                         size="icon"
                         variant="ghost"
                         className="h-7 w-7"
-                        onClick={() => updateConfirmation.mutate({ id: g.id, confirmacion: "aceptado" })}
+                        disabled={!can("guests.edit")}
+                        onClick={() =>
+                          updateConfirmation.mutate({ id: g.id, confirmacion: "aceptado" })
+                        }
                       >
                         <Check className="h-3 w-3" />
                       </Button>
@@ -297,7 +327,10 @@ function Invitados() {
                         size="icon"
                         variant="ghost"
                         className="h-7 w-7"
-                        onClick={() => updateConfirmation.mutate({ id: g.id, confirmacion: "tentativo" })}
+                        disabled={!can("guests.edit")}
+                        onClick={() =>
+                          updateConfirmation.mutate({ id: g.id, confirmacion: "tentativo" })
+                        }
                       >
                         <Clock className="h-3 w-3" />
                       </Button>
@@ -305,7 +338,10 @@ function Invitados() {
                         size="icon"
                         variant="ghost"
                         className="h-7 w-7"
-                        onClick={() => updateConfirmation.mutate({ id: g.id, confirmacion: "rechazado" })}
+                        disabled={!can("guests.edit")}
+                        onClick={() =>
+                          updateConfirmation.mutate({ id: g.id, confirmacion: "rechazado" })
+                        }
                       >
                         <X className="h-3 w-3" />
                       </Button>
@@ -317,7 +353,12 @@ function Invitados() {
                       <Button size="sm" variant="ghost" onClick={() => sendInvitation(g.id)}>
                         <Mail className="h-4 w-4" />
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => checkIn.mutate(g.id)}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={!can("attendance.manage")}
+                        onClick={() => checkIn.mutate(g.id)}
+                      >
                         <LogIn className="h-4 w-4" />
                       </Button>
                       <Button
@@ -344,6 +385,37 @@ function Invitados() {
               ))}
             </TableBody>
           </Table>
+          {!isLoading && list.length > GUESTS_PER_PAGE && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+              <p className="text-sm text-muted-foreground">
+                Mostrando {(page - 1) * GUESTS_PER_PAGE + 1}–
+                {Math.min(page * GUESTS_PER_PAGE, list.length)} de {list.length} invitados
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={page === 1}
+                  onClick={() => setPage((current) => Math.max(1, current - 1))}
+                >
+                  Anterior
+                </Button>
+                <span className="text-sm">
+                  Página {page} de {totalPages}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={page === totalPages}
+                  onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+                >
+                  Siguiente
+                </Button>
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -435,7 +507,10 @@ function Invitados() {
               </div>
               <div>
                 <Label>Tipo</Label>
-                <Select value={guestForm.tipo} onValueChange={(value) => setGuestField("tipo", value)}>
+                <Select
+                  value={guestForm.tipo}
+                  onValueChange={(value) => setGuestField("tipo", value)}
+                >
                   <SelectTrigger className="mt-1.5">
                     <SelectValue />
                   </SelectTrigger>
@@ -470,6 +545,14 @@ function Invitados() {
       </Dialog>
 
       <BadgePrintModal open={badgeOpen} onOpenChange={setBadgeOpen} data={badge} />
+      <GuestImportDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        eventId={evId}
+        events={events}
+        onEventChange={setEvId}
+        onImported={invalidateGuests}
+      />
     </div>
   );
 }

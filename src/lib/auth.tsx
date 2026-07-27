@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { apiClient, type AuthUser, type UserRole } from "@/lib/api";
+import { apiClient, type AuthUser, type PermissionKey } from "@/lib/api";
 
 type AuthContextValue = {
   user: AuthUser | null;
@@ -8,9 +8,20 @@ type AuthContextValue = {
   login: (correo: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   canAccess: (module: AppModule) => boolean;
+  can: (permission: PermissionKey) => boolean;
 };
 
-export type AppModule = "dashboard" | "visitantes" | "registro" | "eventos" | "invitados" | "etiquetas" | "reportes" | "configuracion" | "usuarios" | "asistencia";
+export type AppModule =
+  | "dashboard"
+  | "visitantes"
+  | "registro"
+  | "eventos"
+  | "invitados"
+  | "etiquetas"
+  | "reportes"
+  | "configuracion"
+  | "usuarios"
+  | "asistencia";
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -32,10 +43,17 @@ function readStoredSession(): { token: string | null; user: AuthUser | null } {
   }
 }
 
-const accessByRole: Record<UserRole, AppModule[]> = {
-  Administrador: ["dashboard", "visitantes", "registro", "eventos", "invitados", "etiquetas", "reportes", "configuracion", "usuarios", "asistencia"],
-  "Gestor de eventos": ["dashboard", "eventos", "invitados", "etiquetas"],
-  "Gestor de visitantes": ["dashboard", "visitantes", "registro", "etiquetas"],
+const modulePermission: Record<AppModule, PermissionKey> = {
+  dashboard: "dashboard.view",
+  visitantes: "visitors.view",
+  registro: "visitors.register",
+  eventos: "events.view",
+  invitados: "guests.view",
+  asistencia: "attendance.manage",
+  etiquetas: "labels.view",
+  reportes: "reports.view",
+  configuracion: "settings.manage",
+  usuarios: "users.manage",
 };
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -51,7 +69,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false);
       return;
     }
-    apiClient.me()
+    apiClient
+      .me()
       .then((next) => {
         setUser(next);
         window.localStorage.setItem("cf-auth-user", JSON.stringify(next));
@@ -65,26 +84,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .finally(() => setLoading(false));
   }, [storedSession.token]);
 
-  const value = useMemo<AuthContextValue>(() => ({
-    user,
-    token,
-    loading,
-    login: async (correo, password) => {
-      const data = await apiClient.login({ correo, password });
-      window.localStorage.setItem("cf-auth-token", data.token);
-      window.localStorage.setItem("cf-auth-user", JSON.stringify(data.user));
-      setToken(data.token);
-      setUser(data.user);
-    },
-    logout: async () => {
-      try { await apiClient.logout(); } catch { /* La salida local sigue siendo válida. */ }
-      window.localStorage.removeItem("cf-auth-token");
-      window.localStorage.removeItem("cf-auth-user");
-      setToken(null);
-      setUser(null);
-    },
-    canAccess: (module) => !!user && (accessByRole[user.rol] ?? []).includes(module),
-  }), [loading, token, user]);
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      user,
+      token,
+      loading,
+      login: async (correo, password) => {
+        const data = await apiClient.login({ correo, password });
+        window.localStorage.setItem("cf-auth-token", data.token);
+        window.localStorage.setItem("cf-auth-user", JSON.stringify(data.user));
+        setToken(data.token);
+        setUser(data.user);
+      },
+      logout: async () => {
+        try {
+          await apiClient.logout();
+        } catch {
+          /* La salida local sigue siendo válida. */
+        }
+        window.localStorage.removeItem("cf-auth-token");
+        window.localStorage.removeItem("cf-auth-user");
+        setToken(null);
+        setUser(null);
+      },
+      can: (permission) =>
+        !!user &&
+        (user.rol === "Administrador" ||
+          user.permisos?.includes("*") ||
+          user.permisos?.includes(permission)),
+      canAccess: (module) => {
+        if (!user) return false;
+        const permission = modulePermission[module];
+        return (
+          user.rol === "Administrador" ||
+          user.permisos?.includes("*") ||
+          user.permisos?.includes(permission)
+        );
+      },
+    }),
+    [loading, token, user],
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
@@ -97,8 +136,28 @@ export function useAuth() {
 
 export function firstAllowedPath(user: AuthUser | null) {
   if (!user) return "/login";
-  if (user.rol === "Gestor de visitantes") return "/dashboard";
-  return "/dashboard";
+  const ordered: [AppModule, string][] = [
+    ["dashboard", "/dashboard"],
+    ["registro", "/registro"],
+    ["visitantes", "/visitantes"],
+    ["eventos", "/eventos"],
+    ["invitados", "/invitados"],
+    ["asistencia", "/asistencia"],
+    ["etiquetas", "/etiquetas"],
+    ["reportes", "/reportes"],
+    ["configuracion", "/configuracion"],
+    ["usuarios", "/usuarios"],
+  ];
+  for (const [module, path] of ordered) {
+    const permission = modulePermission[module];
+    if (
+      user.rol === "Administrador" ||
+      user.permisos?.includes("*") ||
+      user.permisos?.includes(permission)
+    )
+      return path;
+  }
+  return "/login";
 }
 
 export function moduleForPath(pathname: string): AppModule | null {

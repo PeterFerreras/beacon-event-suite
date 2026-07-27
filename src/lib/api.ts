@@ -54,6 +54,20 @@ export type Guest = {
   salida?: string | null;
   esVisitante?: boolean;
 };
+export type GuestImportRow = {
+  nombre: string;
+  cedula: string;
+  cargo?: string;
+  institucion?: string;
+  correo?: string;
+  tipo?: string;
+  confirmacion?: string;
+};
+export type GuestImportResult = {
+  importados: number;
+  omitidos: number;
+  errores: { fila: number; error: string }[];
+};
 export type DashboardStats = {
   visitantesHoy: number;
   eventosActivos: number;
@@ -63,7 +77,32 @@ export type DashboardStats = {
   proximosEventos: number;
 };
 export type UserRole = "Administrador" | "Gestor de eventos" | "Gestor de visitantes";
-export type AuthUser = { id: string; nombre: string; correo: string; rol: UserRole };
+export type PermissionKey =
+  | "dashboard.view"
+  | "visitors.view"
+  | "visitors.register"
+  | "events.view"
+  | "events.create"
+  | "events.edit"
+  | "guests.view"
+  | "guests.create"
+  | "guests.edit"
+  | "guests.import"
+  | "guests.delete"
+  | "attendance.manage"
+  | "labels.view"
+  | "reports.view"
+  | "settings.manage"
+  | "users.manage";
+export type AuthUser = {
+  id: string;
+  nombre: string;
+  correo: string;
+  rol: UserRole;
+  permisos: Array<PermissionKey | "*">;
+  accesoTodosEventos: boolean;
+  eventoIds: string[];
+};
 export type AdminUser = AuthUser & { activo: boolean | number; creado?: string };
 export type NewEventPayload = {
   nombre: string;
@@ -137,8 +176,7 @@ async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
       );
     }
     if (!response.ok) {
-      const errorData =
-        data && typeof data === "object" ? (data as Record<string, unknown>) : null;
+      const errorData = data && typeof data === "object" ? (data as Record<string, unknown>) : null;
       if (errorData?.error === "No se pudo conectar a MySQL") {
         const databaseError =
           typeof errorData.databaseError === "string" ? errorData.databaseError : null;
@@ -157,7 +195,9 @@ async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
       throw new Error("El servidor tardó demasiado en responder. Intenta nuevamente.");
     }
     if (error instanceof TypeError) {
-      throw new Error("No se pudo comunicar con el servidor. Verifica la conexión e intenta nuevamente.");
+      throw new Error(
+        "No se pudo comunicar con el servidor. Verifica la conexión e intenta nuevamente.",
+      );
     }
     throw error;
   } finally {
@@ -168,7 +208,9 @@ async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
 
 async function download(path: string): Promise<void> {
   const token = typeof window === "undefined" ? "" : window.localStorage.getItem("cf-auth-token");
-  const response = await fetch(`${API_URL}${path}`, { headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
+  const response = await fetch(`${API_URL}${path}`, {
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+  });
   if (!response.ok) {
     const text = await response.text();
     let message = "No se pudo generar el reporte.";
@@ -232,6 +274,11 @@ export const apiClient = {
   guests: (eventId?: string) => api<Guest[]>(eventId ? `/events/${eventId}/guests` : "/guests"),
   createGuest: (eventId: string, payload: Partial<Guest>) =>
     api<Guest>(`/events/${eventId}/guests`, { method: "POST", body: JSON.stringify(payload) }),
+  importGuests: (eventId: string, invitados: GuestImportRow[]) =>
+    api<GuestImportResult>(`/events/${eventId}/guests/import`, {
+      method: "POST",
+      body: JSON.stringify({ invitados }),
+    }),
   createWalkIn: (eventId: string, payload: Partial<Guest>) =>
     api<Guest>(`/events/${eventId}/walk-ins`, { method: "POST", body: JSON.stringify(payload) }),
   updateConfirmation: (id: string, confirmacion: GuestConfirmation) =>
@@ -271,10 +318,27 @@ export const apiClient = {
       method: "POST",
       body: JSON.stringify({ password }),
     }),
+  updateUserPermissions: (
+    id: string,
+    payload: {
+      permisos: PermissionKey[];
+      accesoTodosEventos: boolean;
+      eventoIds: string[];
+    },
+  ) =>
+    api<AdminUser>(`/users/${id}/permissions`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
   guestTypes: () => api<{ id: string; nombre: string; color?: string }[]>("/guest-types"),
-  createGuestType: (nombre: string) => api<{ id: string; nombre: string }>("/guest-types", { method: "POST", body: JSON.stringify({ nombre }) }),
+  createGuestType: (nombre: string) =>
+    api<{ id: string; nombre: string }>("/guest-types", {
+      method: "POST",
+      body: JSON.stringify({ nombre }),
+    }),
   report: (tipo: string) => api<{ tipo: string; items: unknown[] }>(`/reports/${tipo}`),
-  downloadReport: (tipo: string, format: "csv" | "pdf") => download(`/reports/${tipo}?format=${format}`),
+  downloadReport: (tipo: string, format: "csv" | "pdf") =>
+    download(`/reports/${tipo}?format=${format}`),
   // Padron
   padronBuscar: (cedula: string) =>
     api<PadronPersona>(`/padron/buscar?cedula=${encodeURIComponent(cedula.replace(/\D/g, ""))}`),

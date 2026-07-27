@@ -7,12 +7,20 @@ import { Card, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { EventForm, type NewEventInput } from "@/components/events/EventForm";
 import { apiClient, type EventItem, type EventStatus } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/_app/eventos")({
@@ -27,11 +35,15 @@ const badgeByState = {
 } as const;
 
 function Eventos() {
+  const { can } = useAuth();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<EventItem | null>(null);
-  const { data: eventList = [], isLoading } = useQuery({ queryKey: ["events"], queryFn: apiClient.events });
+  const { data: eventList = [], isLoading } = useQuery({
+    queryKey: ["events"],
+    queryFn: apiClient.events,
+  });
 
   const createEvent = useMutation({
     mutationFn: apiClient.createEvent,
@@ -45,8 +57,13 @@ function Eventos() {
   });
 
   const updateEvent = useMutation({
-    mutationFn: ({ id, payload }: { id: string; payload: Parameters<typeof apiClient.updateEvent>[1] }) =>
-      apiClient.updateEvent(id, payload),
+    mutationFn: ({
+      id,
+      payload,
+    }: {
+      id: string;
+      payload: Parameters<typeof apiClient.updateEvent>[1];
+    }) => apiClient.updateEvent(id, payload),
     onSuccess: (updated) => {
       queryClient.invalidateQueries({ queryKey: ["events"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
@@ -78,7 +95,10 @@ function Eventos() {
         actions={
           <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
-              <Button className="bg-accent text-accent-foreground hover:opacity-90">
+              <Button
+                className="bg-accent text-accent-foreground hover:opacity-90"
+                disabled={!can("events.create")}
+              >
                 <Plus className="mr-2 h-4 w-4" /> Nuevo evento
               </Button>
             </DialogTrigger>
@@ -94,8 +114,12 @@ function Eventos() {
       />
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {isLoading && <Card className="p-6 text-sm text-muted-foreground">Cargando eventos...</Card>}
-        {!isLoading && eventList.length === 0 && <Card className="p-6 text-sm text-muted-foreground">No hay eventos registrados.</Card>}
+        {isLoading && (
+          <Card className="p-6 text-sm text-muted-foreground">Cargando eventos...</Card>
+        )}
+        {!isLoading && eventList.length === 0 && (
+          <Card className="p-6 text-sm text-muted-foreground">No hay eventos registrados.</Card>
+        )}
         {eventList.map((event) => (
           <EventCard key={event.id} event={event} onDetail={() => setDetail(event)} />
         ))}
@@ -105,6 +129,7 @@ function Eventos() {
         event={detail}
         open={!!detail}
         saving={updateEvent.isPending}
+        canEdit={can("events.edit")}
         onOpenChange={(next) => !next && setDetail(null)}
         onSave={(id, payload) => updateEvent.mutate({ id, payload })}
       />
@@ -141,7 +166,10 @@ function EventCard({ event, onDetail }: { event: EventItem; onDetail: () => void
       <div className="space-y-2 text-sm text-muted-foreground">
         <div className="flex items-center gap-2">
           <CalendarDays className="h-4 w-4 shrink-0 text-primary" />
-          <span>{event.fechaInicio}{event.fechaFin !== event.fechaInicio ? ` - ${event.fechaFin}` : ""}</span>
+          <span>
+            {event.fechaInicio}
+            {event.fechaFin !== event.fechaInicio ? ` - ${event.fechaFin}` : ""}
+          </span>
         </div>
         {mainSession && (
           <div className="flex items-center gap-2">
@@ -150,7 +178,11 @@ function EventCard({ event, onDetail }: { event: EventItem; onDetail: () => void
             ) : (
               <Clock className="h-4 w-4 shrink-0 text-primary" />
             )}
-            <span>{mainSession.inicio === "00:00" && mainSession.fin === "23:59" ? "Todo el dia" : `${mainSession.inicio} - ${mainSession.fin}`}</span>
+            <span>
+              {mainSession.inicio === "00:00" && mainSession.fin === "23:59"
+                ? "Todo el dia"
+                : `${mainSession.inicio} - ${mainSession.fin}`}
+            </span>
           </div>
         )}
         <div className="flex items-center gap-2">
@@ -159,7 +191,9 @@ function EventCard({ event, onDetail }: { event: EventItem; onDetail: () => void
         </div>
         <div className="flex items-center gap-2">
           <Users className="h-4 w-4 shrink-0 text-primary" />
-          <span>{event.invitados} invitados - {event.sesiones.length} sesiones</span>
+          <span>
+            {event.invitados} invitados - {event.sesiones.length} sesiones
+          </span>
         </div>
       </div>
 
@@ -167,7 +201,9 @@ function EventCard({ event, onDetail }: { event: EventItem; onDetail: () => void
         <div>
           <div className="mb-1 flex justify-between text-xs">
             <span className="text-muted-foreground">Confirmados</span>
-            <span className="font-medium text-foreground">{event.confirmados}/{event.invitados}</span>
+            <span className="font-medium text-foreground">
+              {event.confirmados}/{event.invitados}
+            </span>
           </div>
           <Progress value={Number.isFinite(pct) ? pct : 0} className="h-1.5" />
         </div>
@@ -176,7 +212,9 @@ function EventCard({ event, onDetail }: { event: EventItem; onDetail: () => void
             Ver detalle
           </Button>
           <Button asChild size="sm" className="flex-1">
-            <Link to="/eventos/$eventId" params={{ eventId: event.id }}>Gestionar</Link>
+            <Link to="/eventos/$eventId" params={{ eventId: event.id }}>
+              Gestionar
+            </Link>
           </Button>
         </div>
       </div>
@@ -188,12 +226,14 @@ function EventDetailDialog({
   event,
   open,
   saving,
+  canEdit,
   onOpenChange,
   onSave,
 }: {
   event: EventItem | null;
   open: boolean;
   saving: boolean;
+  canEdit: boolean;
   onOpenChange: (open: boolean) => void;
   onSave: (id: string, payload: Parameters<typeof apiClient.updateEvent>[1]) => void;
 }) {
@@ -227,21 +267,35 @@ function EventDetailDialog({
       <DialogContent className="max-h-[92dvh] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Detalle del evento</DialogTitle>
-          <DialogDescription>Revise y actualice la informacion principal del evento.</DialogDescription>
+          <DialogDescription>
+            Revise y actualice la informacion principal del evento.
+          </DialogDescription>
         </DialogHeader>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <Label>Nombre</Label>
-            <Input className="mt-1.5" value={form.nombre} onChange={(e) => setForm((f) => ({ ...f, nombre: e.target.value }))} />
+            <Input
+              className="mt-1.5"
+              value={form.nombre}
+              onChange={(e) => setForm((f) => ({ ...f, nombre: e.target.value }))}
+            />
           </div>
           <div className="sm:col-span-2">
             <Label>Descripcion</Label>
-            <Textarea className="mt-1.5" value={form.descripcion} onChange={(e) => setForm((f) => ({ ...f, descripcion: e.target.value }))} />
+            <Textarea
+              className="mt-1.5"
+              value={form.descripcion}
+              onChange={(e) => setForm((f) => ({ ...f, descripcion: e.target.value }))}
+            />
           </div>
           <div>
             <Label>Ubicacion</Label>
-            <Input className="mt-1.5" value={form.lugar} onChange={(e) => setForm((f) => ({ ...f, lugar: e.target.value }))} />
+            <Input
+              className="mt-1.5"
+              value={form.lugar}
+              onChange={(e) => setForm((f) => ({ ...f, lugar: e.target.value }))}
+            />
           </div>
           <div>
             <Label>Estado</Label>
@@ -257,11 +311,21 @@ function EventDetailDialog({
           </div>
           <div>
             <Label>Fecha inicial</Label>
-            <Input className="mt-1.5" type="date" value={form.fechaInicio} onChange={(e) => setForm((f) => ({ ...f, fechaInicio: e.target.value }))} />
+            <Input
+              className="mt-1.5"
+              type="date"
+              value={form.fechaInicio}
+              onChange={(e) => setForm((f) => ({ ...f, fechaInicio: e.target.value }))}
+            />
           </div>
           <div>
             <Label>Fecha final</Label>
-            <Input className="mt-1.5" type="date" value={form.fechaFin} onChange={(e) => setForm((f) => ({ ...f, fechaFin: e.target.value }))} />
+            <Input
+              className="mt-1.5"
+              type="date"
+              value={form.fechaFin}
+              onChange={(e) => setForm((f) => ({ ...f, fechaFin: e.target.value }))}
+            />
           </div>
           <label className="sm:col-span-2 flex items-center gap-2 rounded-[var(--radius)] border border-border p-3 text-sm">
             <input
@@ -289,9 +353,11 @@ function EventDetailDialog({
         </div>
 
         <div className="flex justify-end gap-2 pt-2">
-          <Button variant="outline" onClick={() => onOpenChange(false)}>Cerrar</Button>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            Cerrar
+          </Button>
           <Button
-            disabled={saving}
+            disabled={saving || !canEdit}
             onClick={() => {
               if (!form.nombre.trim()) {
                 toast.error("El nombre del evento es obligatorio");

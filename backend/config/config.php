@@ -2,9 +2,9 @@
 declare(strict_types=1);
 
 load_env(__DIR__ . '/../.env');
-// WebFTP can hide or skip dotfiles. MonsterASP installations may use this
-// visible alternative without changing any PHP source.
-load_env(__DIR__ . '/database.env');
+// WebFTP can hide or preserve old dotfiles during an update. The visible
+// MonsterASP configuration is part of the deployment package and must win.
+load_env(__DIR__ . '/database.env', true);
 
 return [
     'debug' => filter_var(envv('APP_DEBUG', 'false'), FILTER_VALIDATE_BOOL),
@@ -12,13 +12,16 @@ return [
     'database' => db_config(),
 ];
 
-function load_env(string $path): void {
+function load_env(string $path, bool $override = false): void {
     if (!is_file($path)) return;
     foreach (file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
         $line = trim($line);
         if ($line === '' || str_starts_with($line, '#') || !str_contains($line, '=')) continue;
         [$k, $v] = explode('=', $line, 2);
-        if (getenv(trim($k)) === false) putenv(trim($k) . '=' . trim(trim($v), "\"'"));
+        $key = trim($k);
+        if ($override || getenv($key) === false) {
+            putenv($key . '=' . trim(trim($v), "\"'"));
+        }
     }
 }
 function envv(string $key, string $default = ''): string {

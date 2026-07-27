@@ -45,6 +45,7 @@ New-Item -ItemType Directory -Path $databaseTarget | Out-Null
 Copy-Item -LiteralPath (Join-Path $projectRoot "backend\database\schema.sql") -Destination (Join-Path $databaseTarget "00-esquema-instalacion-nueva.sql")
 Copy-Item -LiteralPath (Join-Path $projectRoot "backend\database\seed.sql") -Destination (Join-Path $databaseTarget "01-datos-iniciales.sql")
 Copy-Item -LiteralPath (Join-Path $projectRoot "backend\database\2026-07-22-guest-types.sql") -Destination (Join-Path $databaseTarget "02-actualizacion-tipos.sql")
+Copy-Item -LiteralPath (Join-Path $projectRoot "backend\database\2026-07-27-granular-permissions.sql") -Destination (Join-Path $databaseTarget "03-permisos-granulares.sql")
 
 if (Test-Path $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
 Add-Type -AssemblyName System.IO.Compression

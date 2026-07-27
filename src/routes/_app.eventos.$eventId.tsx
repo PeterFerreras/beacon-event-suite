@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -19,7 +19,11 @@ import {
   Users,
 } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
-import { LazyCedulaQrScanner as CedulaQrScanner, type CedulaQrResult } from "@/components/common/LazyCedulaQrScanner";
+import { GuestImportDialog } from "@/components/events/GuestImportDialog";
+import {
+  LazyCedulaQrScanner as CedulaQrScanner,
+  type CedulaQrResult,
+} from "@/components/common/LazyCedulaQrScanner";
 import { BadgePrintModal, type BadgeData } from "@/components/labels/BadgePrintModal";
 import { StatCard } from "@/components/common/StatCard";
 import { Badge } from "@/components/ui/badge";
@@ -44,10 +48,12 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { apiClient, type Guest } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 
 type FilterTab = "all" | "guest" | "visitor" | "pending";
 type ConfirmAction = { attendee: Guest; kind: "entrada" | "salida" };
+const ATTENDEES_PER_PAGE = 50;
 export const Route = createFileRoute("/_app/eventos/$eventId")({
   head: () => ({ meta: [{ title: "Detalle de evento - G-Visitantes" }] }),
   component: EventDetail,
@@ -59,6 +65,7 @@ function displayTime(value?: string | null) {
 }
 
 function EventDetail() {
+  const { can } = useAuth();
   const { eventId } = Route.useParams();
   const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
@@ -76,10 +83,17 @@ function EventDetail() {
   const [buscandoPadron, setBuscandoPadron] = useState(false);
   const [finalizeOpen, setFinalizeOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importEventId, setImportEventId] = useState(eventId);
+  const [page, setPage] = useState(1);
 
   const eventQuery = useQuery({
     queryKey: ["event", eventId],
     queryFn: () => apiClient.event(eventId),
+  });
+  const eventsQuery = useQuery({
+    queryKey: ["events"],
+    queryFn: apiClient.events,
   });
   const attendeesQuery = useQuery({
     queryKey: ["guests", eventId],
@@ -198,6 +212,19 @@ function EventDetail() {
     }
     return list;
   }, [attendees, query, tab]);
+  const totalPages = Math.max(1, Math.ceil(filtered.length / ATTENDEES_PER_PAGE));
+  const pagedAttendees = useMemo(
+    () => filtered.slice((page - 1) * ATTENDEES_PER_PAGE, page * ATTENDEES_PER_PAGE),
+    [filtered, page],
+  );
+
+  useEffect(() => {
+    setPage(1);
+  }, [eventId, query, tab]);
+
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
 
   if (eventQuery.isLoading) {
     return (
@@ -380,18 +407,23 @@ function EventDetail() {
         subtitle="Gestiona la lista de invitados, visitantes y registro de llegada."
         actions={
           <>
-            <CedulaQrScanner
-              onScan={handleVisitorCedula}
-              onRawScan={handleEventQr}
-              buttonLabel="Escanear entrada / salida"
-            />
-            <Button onClick={() => setVisitorOpen(true)} disabled={finalized}>
+            {can("attendance.manage") && (
+              <CedulaQrScanner
+                onScan={handleVisitorCedula}
+                onRawScan={handleEventQr}
+                buttonLabel="Escanear entrada / salida"
+              />
+            )}
+            <Button
+              onClick={() => setVisitorOpen(true)}
+              disabled={finalized || !can("guests.create")}
+            >
               <UserPlus className="mr-2 h-4 w-4" /> Registrar visitante
             </Button>
             <Button
               variant="outline"
-              onClick={() => toast("Importacion CSV pendiente")}
-              disabled={finalized}
+              onClick={() => setImportOpen(true)}
+              disabled={finalized || !can("guests.import")}
             >
               <Upload className="mr-2 h-4 w-4" /> Importar lista
             </Button>
@@ -400,7 +432,11 @@ function EventDetail() {
                 <Lock className="mr-2 h-4 w-4" /> Evento finalizado
               </Button>
             ) : (
-              <Button variant="destructive" onClick={() => setFinalizeOpen(true)}>
+              <Button
+                variant="destructive"
+                onClick={() => setFinalizeOpen(true)}
+                disabled={!can("events.edit")}
+              >
                 <Lock className="mr-2 h-4 w-4" /> Finalizar evento
               </Button>
             )}
@@ -499,7 +535,7 @@ function EventDetail() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filtered.map((attendee) => {
+                {pagedAttendees.map((attendee) => {
                   const hasEntry = !!attendee.llegada;
                   const hasExit = !!attendee.salida;
                   const btnClass = hasExit
@@ -524,7 +560,7 @@ function EventDetail() {
                         <button
                           type="button"
                           onClick={() => requestToggle(attendee)}
-                          disabled={finalized || (hasEntry && hasExit)}
+                          disabled={finalized || !can("attendance.manage") || (hasEntry && hasExit)}
                           className={`grid h-8 w-8 place-items-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${btnClass}`}
                           aria-label={btnLabel}
                           title={btnLabel}
@@ -595,8 +631,8 @@ function EventDetail() {
                             variant="ghost"
                             size="icon"
                             aria-label={`Eliminar ${attendee.nombre}`}
+                            disabled={finalized || !can("guests.delete")}
                             onClick={() => removeGuest.mutate(attendee.id)}
-                            disabled={finalized}
                           >
                             <Trash2 className="h-4 w-4 text-muted-foreground" />
                           </Button>
@@ -607,6 +643,38 @@ function EventDetail() {
                 })}
               </TableBody>
             </Table>
+            {filtered.length > ATTENDEES_PER_PAGE && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+                <p className="text-sm text-muted-foreground">
+                  Mostrando {(page - 1) * ATTENDEES_PER_PAGE + 1}–
+                  {Math.min(page * ATTENDEES_PER_PAGE, filtered.length)} de {filtered.length}{" "}
+                  asistentes
+                </p>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={page === 1}
+                    onClick={() => setPage((current) => Math.max(1, current - 1))}
+                  >
+                    Anterior
+                  </Button>
+                  <span className="text-sm">
+                    Página {page} de {totalPages}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={page === totalPages}
+                    onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+                  >
+                    Siguiente
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </Card>
@@ -780,6 +848,18 @@ function EventDetail() {
       </Dialog>
 
       <BadgePrintModal open={badgeOpen} onOpenChange={setBadgeOpen} data={badge} />
+      <GuestImportDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        eventId={importEventId}
+        events={eventsQuery.data ?? [event]}
+        onEventChange={setImportEventId}
+        onImported={() => {
+          invalidate();
+          queryClient.invalidateQueries({ queryKey: ["guests", importEventId] });
+          queryClient.invalidateQueries({ queryKey: ["event", importEventId] });
+        }}
+      />
     </div>
   );
 }

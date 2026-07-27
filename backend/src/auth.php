@@ -4,6 +4,10 @@ declare(strict_types=1);
 const ROLE_ADMIN = 'Administrador';
 const ROLE_EVENTOS = 'Gestor de eventos';
 const ROLE_VISITANTES = 'Gestor de visitantes';
+const PERMISSION_DEFAULTS = [
+    ROLE_EVENTOS => ['dashboard.view','events.view','events.create','events.edit','guests.view','guests.create','guests.edit','guests.import','guests.delete','attendance.manage','labels.view'],
+    ROLE_VISITANTES => ['dashboard.view','visitors.view','visitors.register','attendance.manage','labels.view'],
+];
 
 function auth_public_path(string $method, string $path): bool {
     return ($method === 'POST' && $path === '/api/auth/login')
@@ -20,7 +24,7 @@ function auth_user(Database $db): ?array {
     if (!preg_match('/Bearer\s+(.+)/i', $header, $m)) return null;
     $hash = hash('sha256', trim($m[1]));
     $row = $db->one('SELECT s.id session_id,u.id,u.name,u.email,u.role,u.active FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at > NOW() AND u.active=1', [$hash]);
-    return $row ?: null;
+    return $row ? enrich_user_access($db, $row) : null;
 }
 
 function require_auth(Database $db): array {
@@ -40,12 +44,58 @@ function require_role(array $user, array $roles): void {
     }
 }
 
+function enrich_user_access(Database $db, array $user): array {
+    if ($user['role'] === ROLE_ADMIN) {
+        $user['permissions'] = ['*'];
+        $user['all_events'] = 1;
+        $user['event_ids'] = [];
+        return $user;
+    }
+    $permissionRows = $db->all('SELECT permission_key FROM user_permissions WHERE user_id=? ORDER BY permission_key', [$user['id']]);
+    $user['permissions'] = array_column($permissionRows, 'permission_key');
+    $scope = $db->one('SELECT access_all FROM user_event_scope WHERE user_id=?', [$user['id']]);
+    $user['all_events'] = (int)($scope['access_all'] ?? 0);
+    $user['event_ids'] = array_column($db->all('SELECT event_id FROM user_event_access WHERE user_id=? ORDER BY event_id', [$user['id']]), 'event_id');
+    return $user;
+}
+
+function has_permission(array $user, string $permission): bool {
+    return $user['role'] === ROLE_ADMIN || in_array('*', $user['permissions'] ?? [], true) || in_array($permission, $user['permissions'] ?? [], true);
+}
+
+function require_permission(array $user, string $permission): void {
+    if (!has_permission($user, $permission)) {
+        Response::error('No tiene permiso para realizar esta accion', 403);
+        exit;
+    }
+}
+
+function require_any_permission(array $user, array $permissions): void {
+    foreach ($permissions as $permission) if (has_permission($user, $permission)) return;
+    Response::error('No tiene permiso para realizar esta accion', 403);
+    exit;
+}
+
+function can_access_event(array $user, string $eventId): bool {
+    return $user['role'] === ROLE_ADMIN || !empty($user['all_events']) || in_array($eventId, $user['event_ids'] ?? [], true);
+}
+
+function require_event_access(array $user, string $eventId): void {
+    if (!can_access_event($user, $eventId)) {
+        Response::error('No tiene acceso a este evento', 403);
+        exit;
+    }
+}
+
 function user_payload(array $user): array {
     return [
         'id' => $user['id'],
         'nombre' => $user['name'],
         'correo' => $user['email'],
         'rol' => $user['role'],
+        'permisos' => array_values($user['permissions'] ?? []),
+        'accesoTodosEventos' => $user['role'] === ROLE_ADMIN || !empty($user['all_events']),
+        'eventoIds' => array_values($user['event_ids'] ?? []),
     ];
 }
 
@@ -71,6 +121,7 @@ function login(Database $db): void {
         hash('sha256', $token),
     ]);
     unset($user['password_hash']);
+    $user = enrich_user_access($db, $user);
     Response::json(['token' => $token, 'user' => user_payload($user)]);
 }
 
