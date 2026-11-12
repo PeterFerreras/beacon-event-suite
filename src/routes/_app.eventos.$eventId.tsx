@@ -19,6 +19,9 @@ import {
   Users,
 } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
+import { EventRegistrationSettings } from "@/components/events/EventRegistrationSettings";
+import { GuestPassDetails } from "@/components/events/GuestPassDetails";
+import { eventDay, passCodeFromQr } from "@/lib/event-attendance";
 import { GuestImportDialog } from "@/components/events/GuestImportDialog";
 import {
   LazyCedulaQrScanner as CedulaQrScanner,
@@ -54,6 +57,7 @@ import { toast } from "sonner";
 type FilterTab = "all" | "guest" | "visitor" | "pending";
 type ConfirmAction = { attendee: Guest; kind: "entrada" | "salida" };
 const ATTENDEES_PER_PAGE = 50;
+const EMPTY_ATTENDEES: Guest[] = [];
 export const Route = createFileRoute("/_app/eventos/$eventId")({
   head: () => ({ meta: [{ title: "Detalle de evento - G-Visitantes" }] }),
   component: EventDetail,
@@ -82,10 +86,12 @@ function EventDetail() {
   });
   const [buscandoPadron, setBuscandoPadron] = useState(false);
   const [finalizeOpen, setFinalizeOpen] = useState(false);
+  const [passScan, setPassScan] = useState<{ guest: Guest; day: string } | null>(null);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [importEventId, setImportEventId] = useState(eventId);
   const [page, setPage] = useState(1);
+  const [selectedDays, setSelectedDays] = useState<Record<string, string>>({});
 
   const eventQuery = useQuery({
     queryKey: ["event", eventId],
@@ -95,13 +101,17 @@ function EventDetail() {
     queryKey: ["events"],
     queryFn: apiClient.events,
   });
+  const event = eventQuery.data;
+  const day = eventDay(event, selectedDays[eventId]);
+  const scannedPass =
+    passScan?.guest.eventoId === eventId && passScan.day === day ? passScan.guest : null;
   const attendeesQuery = useQuery({
-    queryKey: ["guests", eventId],
-    queryFn: () => apiClient.guests(eventId),
+    queryKey: ["guests", eventId, day],
+    queryFn: () => apiClient.guests(eventId, day),
+    enabled: !!event,
   });
 
-  const event = eventQuery.data;
-  const attendees = attendeesQuery.data ?? [];
+  const attendees = attendeesQuery.data ?? EMPTY_ATTENDEES;
   const finalized = event?.estado === "finalizado";
 
   function invalidate() {
@@ -112,7 +122,7 @@ function EventDetail() {
   }
 
   const checkIn = useMutation({
-    mutationFn: (attendee: Guest) => apiClient.checkInGuest(attendee.id),
+    mutationFn: (attendee: Guest) => apiClient.checkInGuest(attendee.id, undefined, day),
     onSuccess: (_, attendee) => {
       invalidate();
       setBadge({
@@ -132,7 +142,7 @@ function EventDetail() {
   });
 
   const checkOut = useMutation({
-    mutationFn: (attendee: Guest) => apiClient.checkOutGuest(attendee.id),
+    mutationFn: (attendee: Guest) => apiClient.checkOutGuest(attendee.id, undefined, day),
     onSuccess: (_, attendee) => {
       invalidate();
       toast.success(`Salida registrada: ${attendee.nombre}`);
@@ -152,7 +162,8 @@ function EventDetail() {
   });
 
   const createWalkIn = useMutation({
-    mutationFn: (payload: typeof visitorForm) => apiClient.createWalkIn(eventId, payload),
+    mutationFn: (payload: typeof visitorForm) =>
+      apiClient.createWalkIn(eventId, { ...payload, dia: day }),
     onSuccess: (next) => {
       invalidate();
       setVisitorOpen(false);
@@ -249,7 +260,7 @@ function EventDetail() {
     );
   }
 
-  const mainSession = event.sesiones[0];
+  const mainSession = event.sesiones.find((session) => session.dia === day);
   const tabs: { key: FilterTab; label: string; count: number }[] = [
     { key: "all", label: "Todos", count: stats.total },
     { key: "guest", label: "Invitados", count: stats.guests },
@@ -284,6 +295,12 @@ function EventDetail() {
   }
 
   async function handleEventQr(rawText: string) {
+    const code = passCodeFromQr(rawText);
+    if (code) {
+      const attendee = await apiClient.scanPass(eventId, code, day);
+      setPassScan({ guest: attendee, day });
+      return true;
+    }
     let qrId = rawText.trim();
     let qrCedula = "";
     let qrNombre = "";
@@ -407,6 +424,7 @@ function EventDetail() {
         subtitle="Gestiona la lista de invitados, visitantes y registro de llegada."
         actions={
           <>
+            {can("events.edit") && <EventRegistrationSettings key={event.id} event={event} />}
             {can("attendance.manage") && (
               <CedulaQrScanner
                 onScan={handleVisitorCedula}
@@ -448,6 +466,7 @@ function EventDetail() {
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-muted-foreground">
           <span className="flex items-center gap-1.5">
             <CalendarDays className="h-4 w-4 text-primary" /> {event.fechaInicio}
+            {event.fechaFin !== event.fechaInicio && " a " + event.fechaFin}
           </span>
           {mainSession && (
             <span className="flex items-center gap-1.5">
@@ -473,6 +492,24 @@ function EventDetail() {
           )}
         </div>
       </Card>
+
+      {event.fechaInicio !== event.fechaFin && (
+        <div className="mb-5 flex flex-wrap items-center gap-3">
+          <Label htmlFor="event-attendance-day">Día de asistencia</Label>
+          <Input
+            id="event-attendance-day"
+            className="w-auto"
+            type="date"
+            value={day}
+            min={event.fechaInicio}
+            max={event.fechaFin}
+            onChange={(e) => {
+              setSelectedDays({ ...selectedDays, [eventId]: e.target.value });
+              setPage(1);
+            }}
+          />
+        </div>
+      )}
 
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <StatCard label="Total" value={stats.total} icon={Users} />
@@ -764,6 +801,33 @@ function EventDetail() {
         </DialogContent>
       </Dialog>
 
+      <Dialog open={!!scannedPass} onOpenChange={(open) => !open && setPassScan(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Pase del invitado</DialogTitle>
+            <DialogDescription>Asistencia del {day}</DialogDescription>
+          </DialogHeader>
+          {scannedPass && <GuestPassDetails guest={scannedPass} />}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPassScan(null)}>
+              Cerrar
+            </Button>
+            {scannedPass && !finalized && !scannedPass.salida && (
+              <Button
+                disabled={checkIn.isPending || checkOut.isPending}
+                onClick={() => {
+                  if (scannedPass.llegada) checkOut.mutate(scannedPass);
+                  else checkIn.mutate(scannedPass);
+                  setPassScan(null);
+                }}
+              >
+                {scannedPass.llegada ? "Registrar salida" : "Registrar entrada"}
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={!!confirmAction} onOpenChange={(open) => !open && setConfirmAction(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
@@ -774,36 +838,7 @@ function EventDetail() {
               ¿Está seguro de registrar la {confirmAction?.kind} del siguiente invitado?
             </DialogDescription>
           </DialogHeader>
-          {confirmAction && (
-            <div className="rounded-lg border border-border bg-muted/40 p-4 text-sm">
-              <div className="text-base font-semibold text-foreground">
-                {confirmAction.attendee.nombre}
-              </div>
-              <div className="mt-1 text-muted-foreground">
-                {confirmAction.attendee.cargo} · {confirmAction.attendee.institucion}
-              </div>
-              <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-muted-foreground">
-                <div>
-                  <span className="font-medium text-foreground">Cédula:</span>{" "}
-                  {confirmAction.attendee.cedula}
-                </div>
-                <div>
-                  <span className="font-medium text-foreground">Tipo:</span>{" "}
-                  {confirmAction.attendee.tipo}
-                </div>
-                <div className="col-span-2">
-                  <span className="font-medium text-foreground">Correo:</span>{" "}
-                  {confirmAction.attendee.correo}
-                </div>
-                {confirmAction.attendee.llegada && (
-                  <div className="col-span-2">
-                    <span className="font-medium text-foreground">Entrada:</span>{" "}
-                    {confirmAction.attendee.llegada}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
+          {confirmAction && <GuestPassDetails guest={confirmAction.attendee} />}
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmAction(null)}>
               Cancelar

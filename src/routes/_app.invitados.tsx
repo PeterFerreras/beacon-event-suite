@@ -16,7 +16,6 @@ import {
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { PageHeader } from "@/components/common/PageHeader";
-import { GuestImportDialog } from "@/components/events/GuestImportDialog";
 import { BadgePrintModal, type BadgeData } from "@/components/labels/BadgePrintModal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -46,7 +45,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { apiClient, type GuestConfirmation } from "@/lib/api";
+import { apiClient, type GuestConfirmation, type GuestImportRow } from "@/lib/api";
+import { eventDay } from "@/lib/event-attendance";
 import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 
@@ -152,7 +152,7 @@ async function parseGuestWorkbook(file: File): Promise<ImportPreview> {
     });
 
     for (const row of matrix.slice(headerIndex + 1)) {
-      const item: GuestImportRow = {};
+      const item: GuestImportRow = { nombre: "", cedula: "" };
       indexes.forEach((field, index) => {
         const value = cellText(row[index]);
         if (!value) return;
@@ -180,15 +180,21 @@ function Invitados() {
   const [badgeOpen, setBadgeOpen] = useState(false);
   const [guestOpen, setGuestOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [importEventId, setImportEventId] = useState("");
+  const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
+  const [importFileName, setImportFileName] = useState("");
+  const [importError, setImportError] = useState("");
+  const [parsingImport, setParsingImport] = useState(false);
   const [guestForm, setGuestForm] = useState(emptyGuestForm);
   const [buscandoPadron, setBuscandoPadron] = useState(false);
   const [page, setPage] = useState(1);
   const ev = events.find((e) => e.id === evId);
+  const day = eventDay(ev);
   const importEvent = events.find((e) => e.id === importEventId);
 
   const { data: guestList = [], isLoading } = useQuery({
-    queryKey: ["guests", evId],
-    queryFn: () => apiClient.guests(evId),
+    queryKey: ["guests", evId, day],
+    queryFn: () => apiClient.guests(evId, day),
     enabled: !!evId,
   });
 
@@ -233,7 +239,7 @@ function Invitados() {
       setImportOpen(false);
       setImportPreview(null);
       setImportFileName("");
-      toast.success(`Importacion completada: ${result.insertados} agregados, ${result.omitidos} omitidos`);
+      toast.success(`Importacion completada: ${result.importados} agregados, ${result.omitidos} omitidos`);
     },
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "No se pudo importar el archivo"),
@@ -249,11 +255,12 @@ function Invitados() {
   });
 
   const checkIn = useMutation({
-    mutationFn: (id: string) => apiClient.checkInGuest(id),
+    mutationFn: (id: string) => apiClient.checkInGuest(id, undefined, day),
     onSuccess: () => {
       invalidateGuests();
       toast.success("Llegada registrada");
     },
+    onError: (error) => toast.error(error.message),
   });
 
   const list = useMemo(
@@ -387,7 +394,7 @@ function Invitados() {
           <>
             <Button
               variant="outline"
-              onClick={() => setImportOpen(true)}
+              onClick={openImportDialog}
               disabled={!evId || !can("guests.import")}
             >
               <Upload className="mr-2 h-4 w-4" /> Importar
@@ -524,7 +531,7 @@ function Invitados() {
                       <Button
                         size="sm"
                         variant="ghost"
-                        disabled={!can("attendance.manage")}
+                        disabled={!can("attendance.manage") || ev?.estado === "finalizado" || !!g.llegada || checkIn.isPending}
                         onClick={() => checkIn.mutate(g.id)}
                       >
                         <LogIn className="h-4 w-4" />
@@ -847,14 +854,6 @@ function Invitados() {
       </Dialog>
 
       <BadgePrintModal open={badgeOpen} onOpenChange={setBadgeOpen} data={badge} />
-      <GuestImportDialog
-        open={importOpen}
-        onOpenChange={setImportOpen}
-        eventId={evId}
-        events={events}
-        onEventChange={setEvId}
-        onImported={invalidateGuests}
-      />
     </div>
   );
 }

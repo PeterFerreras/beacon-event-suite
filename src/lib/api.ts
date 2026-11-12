@@ -17,6 +17,29 @@ export type Visitor = {
   acompanantes: number;
 };
 export type EventStatus = "borrador" | "activo" | "finalizado";
+export type RegistrationOptions = {
+  habilitado: boolean;
+  etiqueta: string;
+  logo: string;
+  ubicaciones: Record<string, string[]>;
+  cargos: string[];
+};
+export type PublicEvent = Pick<
+  EventItem,
+  "nombre" | "descripcion" | "fechaInicio" | "fechaFin" | "lugar"
+> & {
+  registro: RegistrationOptions;
+};
+export type PublicPass = Pick<Guest, "nombre" | "cargo" | "institucion"> & {
+  evento: string;
+  fechaInicio: string;
+  fechaFin: string;
+  logo: string;
+};
+export type RegistrationForm = Record<
+  "cedula" | "nombre" | "telefono" | "correo" | "provincia" | "sector" | "institucion" | "cargo",
+  string
+>;
 export type EventSession = {
   id: string;
   eventoId?: string;
@@ -38,6 +61,7 @@ export type EventItem = {
   confirmados: number;
   presentes: number;
   sesiones: EventSession[];
+  registro?: RegistrationOptions | null;
 };
 export type GuestConfirmation = "aceptado" | "tentativo" | "rechazado" | "pendiente";
 export type Guest = {
@@ -48,6 +72,9 @@ export type Guest = {
   cargo: string;
   institucion: string;
   correo: string;
+  telefono?: string | null;
+  provincia?: string | null;
+  sector?: string | null;
   tipo: string;
   confirmacion: GuestConfirmation;
   llegada?: string | null;
@@ -271,7 +298,30 @@ export const apiClient = {
     api<EventItem>("/events", { method: "POST", body: JSON.stringify(payload) }),
   updateEvent: (id: string, payload: UpdateEventPayload) =>
     api<EventItem>(`/events/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
-  guests: (eventId?: string) => api<Guest[]>(eventId ? `/events/${eventId}/guests` : "/guests"),
+  guests: (eventId?: string, day?: string) =>
+    api<Guest[]>(
+      eventId
+        ? `/events/${eventId}/guests${day ? `?dia=${encodeURIComponent(day)}` : ""}`
+        : "/guests",
+    ),
+  registration: (id: string) =>
+    api<PublicEvent>(`/public/events/${encodeURIComponent(id)}/registration`),
+  register: (id: string, payload: RegistrationForm, claveSolicitud: string) =>
+    api<{ codigo: string }>(
+      `/public/events/${encodeURIComponent(id)}/registration`,
+      {
+        method: "POST",
+        body: JSON.stringify({ ...payload, claveSolicitud }),
+      },
+    ),
+  updateRegistration: (id: string, payload: Omit<RegistrationOptions, "cargos">) =>
+    api<EventItem>(`/events/${id}/registration`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  publicPass: (code: string) => api<PublicPass>(`/public/passes/${code}`),
+  scanPass: (id: string, code: string, day: string) =>
+    api<Guest>(`/events/${id}/passes/${code}?dia=${encodeURIComponent(day)}`),
   createGuest: (eventId: string, payload: Partial<Guest>) =>
     api<Guest>(`/events/${eventId}/guests`, { method: "POST", body: JSON.stringify(payload) }),
   importGuests: (eventId: string, invitados: GuestImportRow[]) =>
@@ -279,22 +329,22 @@ export const apiClient = {
       method: "POST",
       body: JSON.stringify({ invitados }),
     }),
-  createWalkIn: (eventId: string, payload: Partial<Guest>) =>
+  createWalkIn: (eventId: string, payload: Partial<Guest> & { dia?: string }) =>
     api<Guest>(`/events/${eventId}/walk-ins`, { method: "POST", body: JSON.stringify(payload) }),
   updateConfirmation: (id: string, confirmacion: GuestConfirmation) =>
     api<{ updated: boolean }>(`/guests/${id}/confirmation`, {
       method: "PATCH",
       body: JSON.stringify({ confirmacion }),
     }),
-  checkInGuest: (id: string, sesionId?: string) =>
+  checkInGuest: (id: string, sesionId?: string, dia?: string) =>
     api<{ updated: boolean; llegada: string }>(`/guests/${id}/check-in`, {
       method: "POST",
-      body: JSON.stringify({ sesionId }),
+      body: JSON.stringify({ sesionId, dia }),
     }),
-  checkOutGuest: (id: string, sesionId?: string) =>
+  checkOutGuest: (id: string, sesionId?: string, dia?: string) =>
     api<{ updated: boolean; salida: string }>(`/guests/${id}/check-out`, {
       method: "POST",
-      body: JSON.stringify({ sesionId }),
+      body: JSON.stringify({ sesionId, dia }),
     }),
   deleteGuest: (id: string) => api<{ deleted: boolean }>(`/guests/${id}`, { method: "DELETE" }),
   visitors: (status = "todos") => api<Visitor[]>(`/visitors?status=${encodeURIComponent(status)}`),

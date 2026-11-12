@@ -12,6 +12,8 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as PaseCodeRouteImport } from './routes/pase.$code'
+import { Route as InscripcionEventIdRouteImport } from './routes/inscripcion.$eventId'
 import { Route as AppVisitantesRouteImport } from './routes/_app.visitantes'
 import { Route as AppUsuariosRouteImport } from './routes/_app.usuarios'
 import { Route as AppReportesRouteImport } from './routes/_app.reportes'
@@ -36,6 +38,16 @@ const AppRoute = AppRouteImport.update({
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PaseCodeRoute = PaseCodeRouteImport.update({
+  id: '/pase/$code',
+  path: '/pase/$code',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InscripcionEventIdRoute = InscripcionEventIdRouteImport.update({
+  id: '/inscripcion/$eventId',
+  path: '/inscripcion/$eventId',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppVisitantesRoute = AppVisitantesRouteImport.update({
@@ -107,6 +119,8 @@ export interface FileRoutesByFullPath {
   '/reportes': typeof AppReportesRoute
   '/usuarios': typeof AppUsuariosRoute
   '/visitantes': typeof AppVisitantesRoute
+  '/inscripcion/$eventId': typeof InscripcionEventIdRoute
+  '/pase/$code': typeof PaseCodeRoute
   '/eventos/$eventId': typeof AppEventosEventIdRoute
 }
 export interface FileRoutesByTo {
@@ -122,6 +136,8 @@ export interface FileRoutesByTo {
   '/reportes': typeof AppReportesRoute
   '/usuarios': typeof AppUsuariosRoute
   '/visitantes': typeof AppVisitantesRoute
+  '/inscripcion/$eventId': typeof InscripcionEventIdRoute
+  '/pase/$code': typeof PaseCodeRoute
   '/eventos/$eventId': typeof AppEventosEventIdRoute
 }
 export interface FileRoutesById {
@@ -139,6 +155,8 @@ export interface FileRoutesById {
   '/_app/reportes': typeof AppReportesRoute
   '/_app/usuarios': typeof AppUsuariosRoute
   '/_app/visitantes': typeof AppVisitantesRoute
+  '/inscripcion/$eventId': typeof InscripcionEventIdRoute
+  '/pase/$code': typeof PaseCodeRoute
   '/_app/eventos/$eventId': typeof AppEventosEventIdRoute
 }
 export interface FileRouteTypes {
@@ -156,6 +174,8 @@ export interface FileRouteTypes {
     | '/reportes'
     | '/usuarios'
     | '/visitantes'
+    | '/inscripcion/$eventId'
+    | '/pase/$code'
     | '/eventos/$eventId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -171,6 +191,8 @@ export interface FileRouteTypes {
     | '/reportes'
     | '/usuarios'
     | '/visitantes'
+    | '/inscripcion/$eventId'
+    | '/pase/$code'
     | '/eventos/$eventId'
   id:
     | '__root__'
@@ -187,6 +209,8 @@ export interface FileRouteTypes {
     | '/_app/reportes'
     | '/_app/usuarios'
     | '/_app/visitantes'
+    | '/inscripcion/$eventId'
+    | '/pase/$code'
     | '/_app/eventos/$eventId'
   fileRoutesById: FileRoutesById
 }
@@ -194,6 +218,8 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AppRoute: typeof AppRouteWithChildren
   LoginRoute: typeof LoginRoute
+  InscripcionEventIdRoute: typeof InscripcionEventIdRoute
+  PaseCodeRoute: typeof PaseCodeRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -217,6 +243,20 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/pase/$code': {
+      id: '/pase/$code'
+      path: '/pase/$code'
+      fullPath: '/pase/$code'
+      preLoaderRoute: typeof PaseCodeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/inscripcion/$eventId': {
+      id: '/inscripcion/$eventId'
+      path: '/inscripcion/$eventId'
+      fullPath: '/inscripcion/$eventId'
+      preLoaderRoute: typeof InscripcionEventIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_app/visitantes': {
@@ -343,6 +383,8 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AppRoute: AppRouteWithChildren,
   LoginRoute: LoginRoute,
+  InscripcionEventIdRoute: InscripcionEventIdRoute,
+  PaseCodeRoute: PaseCodeRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

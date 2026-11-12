@@ -17,6 +17,8 @@ require __DIR__ . '/../src/Database.php';
 require __DIR__ . '/../src/Transformers.php';
 require __DIR__ . '/../src/padron.php';
 require __DIR__ . '/../src/auth.php';
+require __DIR__ . '/../src/event-registration.php';
+require __DIR__ . '/../src/event-attendance.php';
 if (empty($config['database']['configured'])) {
     Response::error('Falta configurar MySQL. Crea backend/.env o backend/config/database.env con los datos de MonsterASP.', 500);
     exit;
@@ -46,7 +48,29 @@ catch (Throwable $e) { Response::error('Error interno del servidor', 500, ['deta
 function route(string $method, string $path, Database $db): void { if (padron_route($method, $path)) return;
     if ($method === 'GET' && $path === '/api/db-health') { $db->one('SELECT 1 ok'); Response::json(['ok'=>true,'database'=>'connected']); return; }
     if ($method === 'POST' && $path === '/api/auth/login') { login($db); return; }
+    if (preg_match('#^/api/public/events/([A-Za-z0-9_-]+)/registration$#', $path, $m) && in_array($method, ['GET','POST'], true)) {
+        public_registration($db, $m[1], $method === 'POST'); return;
+    }
+    if ($method === 'GET' && preg_match('#^/api/public/passes/([a-f0-9]{32})$#', $path, $m)) { public_pass($db, $m[1]); return; }
     $user = auth_public_path($method, $path) ? null : require_auth($db);
+    if (preg_match('#^/api/events/([^/]+)/registration$#', $path, $m) && $method === 'PATCH') {
+        require_permission($user, 'events.edit');
+        require_event_access($user, $m[1]);
+        $options = registration_options(request_json());
+        if (!$options) { Response::error('Revisa el nombre del campo de institución y el logo.', 422); return; }
+        $db->execute('UPDATE events SET public_registration=? WHERE id=?', [json_encode($options, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), $m[1]]);
+        Response::json(event_by_id($db, $m[1])); return;
+    }
+    if (preg_match('#^/api/events/([^/]+)/passes/([a-f0-9]{32})$#', $path, $m) && $method === 'GET') {
+        require_permission($user, 'attendance.manage');
+        require_event_access($user, $m[1]);
+        header('Cache-Control: no-store');
+        $guest = $db->one(guest_select().' WHERE g.event_id=? AND g.pass_code=?', [$m[1], $m[2]]);
+        if (!$guest) { Response::error('El pase no pertenece a este evento.', 404); return; }
+        $day = $_GET['dia'] ?? event_today();
+        if (!is_string($day) || !valid_date($day)) { Response::error('Fecha de asistencia inválida.', 422); return; }
+        Response::json(guest_row(attendance_state($db, $guest, $day))); return;
+    }
     if ($method === 'GET' && $path === '/api/auth/me') { me($user); return; }
     if ($method === 'POST' && $path === '/api/auth/logout') { logout($db,$user); return; }
     if ($method === 'GET' && $path === '/api/dashboard') { dashboard($db,$user); return; }
@@ -83,11 +107,56 @@ function sessions(Database $db,string $eventId): array { return $db->all('SELECT
 function event_by_id(Database $db,string $id): ?array { $r=$db->one(event_sql().' WHERE e.id=?',[$id]); return $r?event_row($r,sessions($db,$id)):null; }
 function create_event(Database $db,array $user): void { $d=request_json(); $name=str_input($d,'nombre'); if(!$name){Response::error('El nombre del evento es obligatorio',422);return;} $id=new_id('ev_'); $date=str_input($d,'fecha',date('Y-m-d')); $end=str_input($d,'fechaFin',$date); $startTime=str_input($d,'inicio','09:00'); $endTime=str_input($d,'fin','17:00'); $status=str_input($d,'estado'); if(!valid_date($date)||!valid_date($end)){Response::error('La fecha del evento no es valida',422);return;} if($end<$date){Response::error('La fecha final no puede ser anterior a la fecha inicial',422);return;} $status=$status?:event_status_for_dates($date,$end); if(!in_array($status,['borrador','activo','finalizado'],true)){Response::error('Estado invalido',422);return;} if(!valid_time($startTime)||!valid_time($endTime)){Response::error('El horario del evento no es valido',422);return;} if($date===$end&&$endTime<=$startTime){Response::error('La hora final debe ser mayor que la hora inicial',422);return;} if($db->one('SELECT id FROM events WHERE LOWER(name)=LOWER(?) AND starts_on=?',[$name,$date])){Response::error('Ya existe un evento con ese nombre en esa fecha',409);return;} $db->pdo()->beginTransaction(); $db->execute('INSERT INTO events (id,name,description,starts_on,ends_on,location,status,requires_confirmation) VALUES (?,?,?,?,?,?,?,?)',[$id,$name,str_input($d,'descripcion',''),$date,$end,str_input($d,'lugar','Sin ubicacion'),$status,bool_input($d,'requiereConfirmacion',true)?1:0]); $db->execute('INSERT INTO event_sessions (id,event_id,name,session_date,starts_at,ends_at) VALUES (?,?,?,?,?,?)',[new_id('ses_'),$id,'Horario principal',$date,$startTime,$endTime]); if($user['role']!==ROLE_ADMIN&&empty($user['all_events']))$db->execute('INSERT INTO user_event_access (user_id,event_id) VALUES (?,?)',[$user['id'],$id]); $db->pdo()->commit(); Response::json(event_by_id($db,$id),201); }
 function update_event(Database $db,string $id): void { $d=request_json(); $sets=[]; $p=[]; $map=['nombre'=>'name','descripcion'=>'description','fechaInicio'=>'starts_on','fechaFin'=>'ends_on','lugar'=>'location','estado'=>'status']; foreach($map as $input=>$column){ if(array_key_exists($input,$d)){ if($input==='estado'&&!in_array((string)$d[$input],['borrador','activo','finalizado'],true)){Response::error('Estado invalido',422);return;} $sets[]="$column=?"; $p[]=is_scalar($d[$input])?(string)$d[$input]:null; } } if(array_key_exists('requiereConfirmacion',$d)){ $sets[]='requires_confirmation=?'; $p[]=bool_input($d,'requiereConfirmacion',false)?1:0; } if(!$sets){ $ev=event_by_id($db,$id); $ev?Response::json($ev):Response::error('Evento no encontrado',404); return; } $p[]=$id; $db->execute('UPDATE events SET '.implode(',',$sets).' WHERE id=?',$p); $ev=event_by_id($db,$id); $ev?Response::json($ev):Response::error('Evento no encontrado',404); }
-function guest_select(): string { return 'SELECT g.*,gt.name AS type_name FROM guests g JOIN guest_types gt ON gt.id=g.guest_type_id'; }
-function guests(Database $db,array $user,?string $eventId): void { $sql=guest_select(); $p=[];$where=[]; if($eventId){$where[]='g.event_id=?';$p[]=$eventId;} if($user['role']!==ROLE_ADMIN&&empty($user['all_events'])){$where[]='EXISTS (SELECT 1 FROM user_event_access uea WHERE uea.user_id=? AND uea.event_id=g.event_id)';$p[]=$user['id'];} if($where)$sql.=' WHERE '.implode(' AND ',$where); Response::json(array_map('guest_row',$db->all($sql.' ORDER BY g.name',$p))); }
+function guest_select(): string { return 'SELECT g.*,gt.name AS type_name,'.attendance_legacy_columns().' FROM guests g JOIN guest_types gt ON gt.id=g.guest_type_id'; }
+function guests(Database $db,array $user,?string $eventId): void { $sql=guest_select(); $p=[];$where=[]; if($eventId){$where[]='g.event_id=?';$p[]=$eventId;} if($user['role']!==ROLE_ADMIN&&empty($user['all_events'])){$where[]='EXISTS (SELECT 1 FROM user_event_access uea WHERE uea.user_id=? AND uea.event_id=g.event_id)';$p[]=$user['id'];} if($where)$sql.=' WHERE '.implode(' AND ',$where); $rows=$db->all($sql.' ORDER BY g.name',$p);
+    $day=$_GET['dia']??null;
+    if ($eventId && $day !== null) {
+        if (!is_string($day) || !valid_date($day)) { Response::error('Fecha de asistencia inválida.',422); return; }
+        $rows=guests_for_day($db,$rows,$eventId,$day);
+    }
+    $includeContact = has_permission($user,'guests.view') || has_permission($user,'attendance.manage');
+    Response::json(array_map(function ($row) use ($includeContact) {
+        $guest = guest_row($row);
+        if (!$includeContact) unset($guest['telefono'],$guest['provincia'],$guest['sector']);
+        return $guest;
+    }, $rows));
+}
 function require_guest_event_access(Database $db,array $user,string $guestId): void { $row=$db->one('SELECT event_id FROM guests WHERE id=?',[$guestId]); if(!$row){Response::error('Invitado no encontrado',404);exit;} require_event_access($user,$row['event_id']); }
 function guest_type_id(Database $db,string $name): string { $r=$db->one('SELECT id FROM guest_types WHERE name=?',[$name]); if($r)return $r['id']; $id=new_id('gt_'); $db->execute('INSERT INTO guest_types (id,name,color,sort_order) VALUES (?,?,?,?)',[$id,$name,'#1d4ed8',100]); return $id; }
-function create_guest(Database $db,string $eventId,bool $walkIn): void { $d=request_json(); if(!event_by_id($db,$eventId)){Response::error('Evento no encontrado',404);return;} $name=str_input($d,'nombre'); if(!$name){Response::error('El nombre es obligatorio',422);return;} $doc=normalize_doc(str_input($d,'cedula','')); if(!$doc){Response::error('La cedula o documento es obligatorio',422);return;} $email=str_input($d,'correo',''); if($email&&!valid_email($email)){Response::error('El correo del invitado no es valido',422);return;} if($db->one('SELECT id FROM guests WHERE event_id=? AND document_id=?',[$eventId,$doc])){Response::error('Este invitado ya esta registrado en este evento',409);return;} $confirmation=str_input($d,'confirmacion',$walkIn?'aceptado':'pendiente'); if(!in_array($confirmation,['aceptado','tentativo','rechazado','pendiente'],true)){Response::error('Confirmacion invalida',422);return;} $id=new_id($walkIn?'walk_':'g_'); $type=$walkIn?str_input($d,'tipo','Protocolo'):str_input($d,'tipo','Estandar'); $db->execute('INSERT INTO guests (id,event_id,guest_type_id,name,document_id,position,institution,email,confirmation,arrival_at,is_walk_in) VALUES (?,?,?,?,?,?,?,?,?,?,?)',[$id,$eventId,guest_type_id($db,$type),$name,$doc,str_input($d,'cargo',''),str_input($d,'institucion',''),$email,$confirmation,$walkIn?now_sql():str_input($d,'llegada'),$walkIn?1:0]); Response::json(guest_row($db->one(guest_select().' WHERE g.id=?',[$id])),201); }
+function create_guest(Database $db, string $eventId, bool $walkIn): void {
+    $d = request_json();
+    $name = str_input($d,'nombre');
+    $doc = normalize_doc(str_input($d,'cedula'));
+    $email = str_input($d,'correo','');
+    $confirmation = str_input($d,'confirmacion',$walkIn?'aceptado':'pendiente');
+    if (!$name || !$doc) { Response::error('El nombre y la cédula o documento son obligatorios',422); return; }
+    if ($email && !valid_email($email)) { Response::error('El correo del invitado no es válido',422); return; }
+    if (!in_array($confirmation,['aceptado','tentativo','rechazado','pendiente'],true)) { Response::error('Confirmación inválida',422); return; }
+    $day = $walkIn ? str_input($d,'dia') : null;
+    $db->pdo()->beginTransaction();
+    try {
+        $event = $db->one('SELECT status,starts_on,ends_on FROM events WHERE id=? FOR UPDATE',[$eventId]);
+        if (!$event) { Response::error('Evento no encontrado',404); return; }
+        if ($walkIn && $event['status'] === 'finalizado') { Response::error('El evento está finalizado.',409); return; }
+        if ($day !== null && (!valid_date($day) || $day < $event['starts_on'] || $day > $event['ends_on'])) {
+            Response::error('La fecha de asistencia debe pertenecer al evento.',422); return;
+        }
+        if (registered_document($db,$eventId,$doc)) { Response::error('Este invitado ya está registrado en este evento',409); return; }
+        $id = new_id($walkIn?'walk_':'g_');
+        $type = str_input($d,'tipo',$walkIn?'Protocolo':'Estandar');
+        $arrival = $walkIn ? event_time()->format('Y-m-d H:i:s') : str_input($d,'llegada');
+        $db->execute('INSERT INTO guests (id,event_id,guest_type_id,name,document_id,position,institution,email,confirmation,arrival_at,is_walk_in) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+            [$id,$eventId,guest_type_id($db,$type),$name,$doc,str_input($d,'cargo',''),str_input($d,'institucion',''),$email,$confirmation,$arrival,$walkIn?1:0]);
+        if ($walkIn) {
+            $db->execute("INSERT INTO attendance_logs (id,guest_id,action,happened_at,attendance_date) VALUES (?,?,'entrada',?,?)",
+                [new_id('att_'),$id,$arrival,$day ?? default_attendance_day($event, substr($arrival,0,10))]);
+        }
+        $db->pdo()->commit();
+    } finally {
+        if ($db->pdo()->inTransaction()) $db->pdo()->rollBack();
+    }
+    Response::json(guest_row($db->one(guest_select().' WHERE g.id=?',[$id])),201);
+}
 function import_guests(Database $db,string $eventId): void {
     $event=event_by_id($db,$eventId);
     if(!$event){Response::error('Evento no encontrado',404);return;}
@@ -99,6 +168,12 @@ function import_guests(Database $db,string $eventId): void {
     $seen=[];$imported=0;$errors=[];
     $db->pdo()->beginTransaction();
     try {
+        $lockedEvent=$db->one('SELECT status FROM events WHERE id=? FOR UPDATE',[$eventId]);
+        if (!$lockedEvent || $lockedEvent['status']==='finalizado') {
+            $db->pdo()->rollBack();
+            Response::error('El evento no admite importaciones',409);
+            return;
+        }
         foreach($rows as $index=>$row){
             $line=$index+2;
             if(!is_array($row)){ $errors[]=['fila'=>$line,'error'=>'Formato de fila invalido']; continue; }
@@ -109,7 +184,7 @@ function import_guests(Database $db,string $eventId): void {
             if(!$name||!$doc){$errors[]=['fila'=>$line,'error'=>'Nombre y cedula son obligatorios'];continue;}
             if($email&&!valid_email($email)){$errors[]=['fila'=>$line,'error'=>'Correo invalido'];continue;}
             if(!in_array($confirmation,$confirmations,true)){$errors[]=['fila'=>$line,'error'=>'Confirmacion invalida'];continue;}
-            if(isset($seen[$doc])||$db->one('SELECT id FROM guests WHERE event_id=? AND document_id=?',[$eventId,$doc])){
+            if(isset($seen[$doc])||registered_document($db,$eventId,$doc)){
                 $errors[]=['fila'=>$line,'error'=>'El documento ya existe en este evento'];continue;
             }
             $seen[$doc]=true;
@@ -126,13 +201,12 @@ function import_guests(Database $db,string $eventId): void {
     }
     Response::json(['importados'=>$imported,'omitidos'=>count($errors),'errores'=>$errors],$imported?201:200);
 }
-function check_guest(Database $db,string $guestId,bool $in): void { $d=request_json(); $guest=$db->one('SELECT id,arrival_at,departure_at FROM guests WHERE id=?',[$guestId]); if(!$guest){Response::error('Invitado no encontrado',404);return;} if($in&&$guest['arrival_at']){Response::error('Este invitado ya tiene entrada registrada',409);return;} if(!$in&&!$guest['arrival_at']){Response::error('No se puede registrar salida sin una entrada previa',409);return;} if(!$in&&$guest['departure_at']){Response::error('Este invitado ya tiene salida registrada',409);return;} $sessionId=str_input($d,'sesionId'); if($sessionId&&!$db->one('SELECT id FROM event_sessions WHERE id=?',[$sessionId])){Response::error('Sesion no encontrada',404);return;} $time=now_sql(); $db->execute('UPDATE guests SET '.($in?'arrival_at':'departure_at').'=? WHERE id=?',[$time,$guestId]); $db->execute('INSERT INTO attendance_logs (id,guest_id,event_session_id,action,happened_at) VALUES (?,?,?,?,?)',[new_id('att_'),$guestId,$sessionId,$in?'entrada':'salida',$time]); Response::json(['updated'=>true,$in?'llegada':'salida'=>$time]); }
 function visitor_select(): string { return 'SELECT v.*,vs.id visit_id,vs.area,vs.reason,vs.entry_at,vs.exit_at,(SELECT COUNT(*) FROM companions c WHERE c.visit_id=vs.id) companions_count FROM visits vs JOIN visitors v ON v.id=vs.visitor_id'; }
 function visitors(Database $db): void { $s=$_GET['status']??'todos'; $where=$s==='dentro'?' WHERE vs.exit_at IS NULL':($s==='fuera'?' WHERE vs.exit_at IS NOT NULL':''); Response::json(array_map('visitor_row',$db->all(visitor_select().$where.' ORDER BY vs.entry_at DESC'))); }
 function search_visitors(Database $db): void { $q='%'.trim((string)($_GET['q']??'')).'%'; Response::json($db->all('SELECT id AS visit_id,id,document_id AS cedula,document_id,name AS nombre,name,position AS cargo,position,institution AS institucion,institution,phone AS telefono,phone,email AS correo,email,photo_url AS foto,photo_url,"" AS area,"" AS reason,"" AS entry_at,NULL AS exit_at,0 AS companions_count FROM visitors WHERE document_id LIKE ? OR name LIKE ? OR institution LIKE ? ORDER BY name LIMIT 10',[$q,$q,$q])); }
 function create_visit(Database $db): void { $d=request_json(); $name=str_input($d,'nombre'); $doc=normalize_doc(str_input($d,'cedula','')); $email=str_input($d,'correo',''); if(!$name||!$doc){Response::error('Cedula y nombre son obligatorios',422);return;} if($email&&!valid_email($email)){Response::error('El correo del visitante no es valido',422);return;} $open=$db->one('SELECT vs.id FROM visits vs JOIN visitors v ON v.id=vs.visitor_id WHERE v.document_id=? AND vs.exit_at IS NULL',[$doc]); if($open){Response::error('Este visitante ya tiene una entrada activa. Registre su salida antes de crear otra visita.',409);return;} $db->pdo()->beginTransaction(); $ex=$db->one('SELECT id FROM visitors WHERE document_id=?',[$doc]); $visitorId=$ex['id']??new_id('v_'); if($ex)$db->execute('UPDATE visitors SET name=?,position=?,institution=?,phone=?,email=? WHERE id=?',[$name,str_input($d,'cargo',''),str_input($d,'institucion',''),str_input($d,'telefono',''),$email,$visitorId]); else $db->execute('INSERT INTO visitors (id,document_id,name,position,institution,phone,email,photo_url) VALUES (?,?,?,?,?,?,?,?)',[$visitorId,$doc,$name,str_input($d,'cargo',''),str_input($d,'institucion',''),str_input($d,'telefono',''),$email,str_input($d,'foto')]); $visitId=new_id('vis_'); $db->execute('INSERT INTO visits (id,visitor_id,area,reason,entry_at) VALUES (?,?,?,?,?)',[$visitId,$visitorId,str_input($d,'area',''),str_input($d,'motivo',''),now_sql()]); foreach(($d['acompanantes']??[]) as $c) if(is_array($c)&&trim((string)($c['nombre']??''))!=='') $db->execute('INSERT INTO companions (id,visit_id,name,document_id) VALUES (?,?,?,?)',[new_id('cmp_'),$visitId,trim((string)$c['nombre']),normalize_doc((string)($c['cedula']??''))]); $db->pdo()->commit(); Response::json(visitor_row($db->one(visitor_select().' WHERE vs.id=?',[$visitId])),201); }
 function close_visit(Database $db,string $id): void { $visit=$db->one('SELECT id,exit_at FROM visits WHERE id=?',[$id]); if(!$visit){Response::error('Visita no encontrada',404);return;} if($visit['exit_at']){Response::error('Esta visita ya tiene salida registrada',409);return;} $db->execute('UPDATE visits SET exit_at=? WHERE id=?',[now_sql(),$id]); Response::json(['updated'=>true]); }
-function dashboard(Database $db,array $user): void { $today=date('Y-m-d');$restricted=$user['role']!==ROLE_ADMIN&&empty($user['all_events']);$eventIds=$user['event_ids']??[];$eventFilter=$restricted?' AND '.($eventIds?'id IN ('.implode(',',array_fill(0,count($eventIds),'?')).')':'1=0'):'';$guestFilter=$restricted?' AND '.($eventIds?'event_id IN ('.implode(',',array_fill(0,count($eventIds),'?')).')':'1=0'):'';$eventStats=['eventosActivos'=>(int)$db->one("SELECT COUNT(*) c FROM events WHERE status='activo'".$eventFilter,$eventIds)['c'],'invitadosConfirmados'=>(int)$db->one("SELECT COUNT(*) c FROM guests WHERE confirmation='aceptado'".$guestFilter,$eventIds)['c'],'presentesHoy'=>(int)$db->one('SELECT COUNT(*) c FROM guests WHERE DATE(arrival_at)=?'.$guestFilter,array_merge([$today],$eventIds))['c'],'proximosEventos'=>(int)$db->one("SELECT COUNT(*) c FROM events WHERE status<>'finalizado' AND ends_on>=?".$eventFilter,array_merge([$today],$eventIds))['c']];$visitorStats=['visitantesHoy'=>has_permission($user,'visitors.view')?(int)$db->one('SELECT COUNT(*) c FROM visits WHERE DATE(entry_at)=?',[$today])['c']:0,'visitantesDentro'=>has_permission($user,'visitors.view')?(int)$db->one('SELECT COUNT(*) c FROM visits WHERE exit_at IS NULL')['c']:0];if(!has_permission($user,'events.view'))$eventStats=['eventosActivos'=>0,'invitadosConfirmados'=>0,'presentesHoy'=>0,'proximosEventos'=>0];Response::json(array_merge($visitorStats,$eventStats)); }
+function dashboard(Database $db,array $user): void { $today=event_today();$restricted=$user['role']!==ROLE_ADMIN&&empty($user['all_events']);$eventIds=$user['event_ids']??[];$eventFilter=$restricted?' AND '.($eventIds?'id IN ('.implode(',',array_fill(0,count($eventIds),'?')).')':'1=0'):'';$guestFilter=$restricted?' AND '.($eventIds?'event_id IN ('.implode(',',array_fill(0,count($eventIds),'?')).')':'1=0'):'';$eventStats=['eventosActivos'=>(int)$db->one("SELECT COUNT(*) c FROM events WHERE status='activo'".$eventFilter,$eventIds)['c'],'invitadosConfirmados'=>(int)$db->one("SELECT COUNT(*) c FROM guests WHERE confirmation='aceptado'".$guestFilter,$eventIds)['c'],'presentesHoy'=>(int)$db->one("SELECT COUNT(*) c FROM guests g WHERE ((DATE(g.arrival_at)=? AND NOT EXISTS (SELECT 1 FROM attendance_logs a WHERE a.guest_id=g.id AND a.action='entrada' AND a.happened_at=g.arrival_at)) OR EXISTS (SELECT 1 FROM attendance_logs a LEFT JOIN event_sessions s ON s.id=a.event_session_id AND s.event_id=g.event_id WHERE a.guest_id=g.id AND a.action='entrada' AND ".attendance_day_sql()."=?))".$guestFilter,array_merge([$today,$today],$eventIds))['c'],'proximosEventos'=>(int)$db->one("SELECT COUNT(*) c FROM events WHERE status<>'finalizado' AND ends_on>=?".$eventFilter,array_merge([$today],$eventIds))['c']];$visitorStats=['visitantesHoy'=>has_permission($user,'visitors.view')?(int)$db->one('SELECT COUNT(*) c FROM visits WHERE DATE(entry_at)=?',[$today])['c']:0,'visitantesDentro'=>has_permission($user,'visitors.view')?(int)$db->one('SELECT COUNT(*) c FROM visits WHERE exit_at IS NULL')['c']:0];if(!has_permission($user,'events.view'))$eventStats=['eventosActivos'=>0,'invitadosConfirmados'=>0,'presentesHoy'=>0,'proximosEventos'=>0];Response::json(array_merge($visitorStats,$eventStats)); }
 function admin_user_row(Database $db,array $row): array { $user=enrich_user_access($db,['id'=>$row['id'],'name'=>$row['nombre'],'email'=>$row['correo'],'role'=>$row['rol']]); return $row+['permisos'=>array_values($user['permissions']??[]),'accesoTodosEventos'=>$user['role']===ROLE_ADMIN||!empty($user['all_events']),'eventoIds'=>array_values($user['event_ids']??[])]; }
 function users_list(Database $db): void { $rows=$db->all('SELECT id,name AS nombre,role AS rol,email AS correo,active AS activo,created_at AS creado FROM users ORDER BY name'); Response::json(array_map(fn($row)=>admin_user_row($db,$row),$rows)); }
 function valid_user_role(string $role): bool { return in_array($role,[ROLE_ADMIN,ROLE_EVENTOS,ROLE_VISITANTES],true); }
@@ -189,12 +263,12 @@ function download_csv(array $data): void {
       fputcsv($out,['Evento',$group['label']]);
       if(isset($group['meta']))fputcsv($out,['Fecha',report_value($group['meta']['fecha']??''),'Lugar',report_value($group['meta']['lugar']??'')]);
       fputcsv($out,array_map(fn($c)=>$c[1],report_detail_columns($data)));
-      foreach($group['rows'] as $i=>$row)fputcsv($out,array_merge([$i+1],array_map(fn($c)=>report_value($row[$c[0]]??''),report_detail_columns($data,true))));
+      foreach($group['rows'] as $i=>$row)fputcsv($out,array_merge([$i+1],array_map(fn($c)=>report_csv_value($row[$c[0]]??''),report_detail_columns($data,true))));
       fputcsv($out,[]);
     }
   } else {
     fputcsv($out,array_map(fn($c)=>$c[1],$data['columns']));
-    foreach($data['rows'] as $row)fputcsv($out,array_map(fn($c)=>report_value($row[$c[0]]??''),$data['columns']));
+    foreach($data['rows'] as $row)fputcsv($out,array_map(fn($c)=>report_csv_value($row[$c[0]]??''),$data['columns']));
   }
   fclose($out);
 }
@@ -358,6 +432,10 @@ function png_unfilter(string $raw,int $width,int $height,int $bpp): ?array {
   return $rows;
 }
 function png_paeth(int $a,int $b,int $c): int { $p=$a+$b-$c;$pa=abs($p-$a);$pb=abs($p-$b);$pc=abs($p-$c); return $pa<=$pb&&$pa<=$pc?$a:($pb<=$pc?$b:$c); }
+function report_csv_value(mixed $value): string {
+  $text=report_value($value);
+  return is_string($value) && preg_match('/^[=+@-]./u',$text) ? "'".$text : $text;
+}
 function report_value(mixed $value): string { if(is_bool($value))return $value?'Si':'No'; if($value===null||$value==='')return '-'; return trim(preg_replace('/\s+/',' ',(string)$value)); }
 function safe_filename(string $name): string { return preg_replace('/[^a-z0-9_-]+/i','-',strtolower($name))?:'reporte'; }
 function pdf_escape(string $value): string { return str_replace(["\\","(",")","\r","\n"],["\\\\","\\(","\\)"," "," "],$value); }
