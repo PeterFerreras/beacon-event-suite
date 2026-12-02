@@ -25,6 +25,19 @@ $freeLocationOptions = registration_options([
 ]);
 expect_same('{}', json_encode($freeLocationOptions['ubicaciones'] ?? null), 'Free-text locations must serialize as an empty JSON object.');
 
+$colors = ['fondo'=>'#001122', 'encabezado'=>'#FFFFFF', 'principal'=>'#AABBCC'];
+$panelColors = registration_options(['colores'=>$colors + ['afiche'=>'#AABBEE', 'datos'=>'#123456']]);
+expect_same('#aabbee', $panelColors['colores']['afiche'], 'The poster background must be stored in lowercase.');
+expect_same('#123456', $panelColors['colores']['datos'], 'The data background must be stored separately.');
+expect_same(null, registration_options(['colores'=>$colors + ['datos'=>'red']]), 'Invalid panel backgrounds must be rejected.');
+$appearance = registration_options(['colores'=>$colors, 'imagenes'=>['/ciami-2026.png']]);
+expect_same(['fondo'=>'#001122', 'encabezado'=>'#ffffff', 'principal'=>'#aabbcc'], $appearance['colores'], 'Custom colors must be normalized.');
+expect_same(['/ciami-2026.png'], $appearance['imagenes'], 'The existing poster can be kept after customizing the form.');
+expect_same([], registration_options(['imagenes'=>[]])['imagenes'], 'Removing all images must persist an empty gallery.');
+expect_same(null, registration_options(['colores'=>array_replace($colors, ['fondo'=>'red'])]), 'Invalid colors must be rejected.');
+expect_same(null, registration_options(['imagenes'=>['data:image/jpeg;base64,SGVsbG8=']]), 'Invalid JPEG content must be rejected.');
+expect_same(null, registration_options(['imagenes'=>array_fill(0, 6, '/ciami-2026.png')]), 'The server must enforce the gallery limit.');
+
 $legacy = ['arrival_at'=>'2026-11-06 09:00:00','departure_at'=>'2026-11-06 15:00:00','legacy_entry'=>1,'legacy_exit'=>1];
 expect_same($legacy, attendance_for_day($legacy, '2026-11-06', []), 'Timestamp-only attendance must survive.');
 $nextDay = attendance_for_day($legacy, '2026-11-07', []);

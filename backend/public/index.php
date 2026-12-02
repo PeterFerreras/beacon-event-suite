@@ -57,7 +57,7 @@ function route(string $method, string $path, Database $db): void { if (padron_ro
         require_permission($user, 'events.edit');
         require_event_access($user, $m[1]);
         $options = registration_options(request_json());
-        if (!$options) { Response::error('Revisa el nombre del campo de institución y el logo.', 422); return; }
+        if (!$options) { Response::error('Revisa la etiqueta de institución, el logo, los colores y las imágenes del formulario.', 422); return; }
         $db->execute('UPDATE events SET public_registration=? WHERE id=?', [json_encode($options, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), $m[1]]);
         Response::json(event_by_id($db, $m[1])); return;
     }
@@ -117,7 +117,7 @@ function guests(Database $db,array $user,?string $eventId): void { $sql=guest_se
     $includeContact = has_permission($user,'guests.view') || has_permission($user,'attendance.manage');
     Response::json(array_map(function ($row) use ($includeContact) {
         $guest = guest_row($row);
-        if (!$includeContact) unset($guest['telefono'],$guest['provincia'],$guest['sector']);
+        if (!$includeContact) unset($guest['telefono'],$guest['provincia'],$guest['municipio'],$guest['sector']);
         return $guest;
     }, $rows));
 }

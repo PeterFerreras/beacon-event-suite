@@ -10,6 +10,33 @@ function registration_options(mixed $input): ?array {
     $places = $input['ubicaciones'] ?? [];
     if ($label === '' || strlen($label) > 80 || !is_array($places) || count($places) > 40) return null;
     if ($logo !== '' && (strlen($logo) > 500 || !filter_var($logo, FILTER_VALIDATE_URL) || parse_url($logo, PHP_URL_SCHEME) !== 'https')) return null;
+    $appearance = [];
+    if (array_key_exists('mostrarLogosInstitucionales', $input)) {
+        if (!is_bool($input['mostrarLogosInstitucionales'])) return null;
+        $appearance['mostrarLogosInstitucionales'] = $input['mostrarLogosInstitucionales'];
+    }
+    if (array_key_exists('imagenes', $input)) {
+        $images = $input['imagenes'];
+        if (!is_array($images) || !array_is_list($images) || count($images) > 5) return null;
+        foreach ($images as $image) {
+            if ($image === '/ciami-2026.png') continue;
+            $prefix = 'data:image/jpeg;base64,';
+            if (!is_string($image) || strlen($image) > 360000 || !str_starts_with($image, $prefix)) return null;
+            $bytes = base64_decode(substr($image, strlen($prefix)), true);
+            $dimensions = $bytes === false ? false : @getimagesizefromstring($bytes);
+            if (!$dimensions || $dimensions[2] !== IMAGETYPE_JPEG || max($dimensions[0], $dimensions[1]) > 1600) return null;
+        }
+        $appearance['imagenes'] = $images;
+    }
+    if (array_key_exists('colores', $input)) {
+        if (!is_array($input['colores'])) return null;
+        foreach (['fondo', 'encabezado', 'principal', 'afiche', 'datos'] as $key) {
+            if (in_array($key, ['afiche', 'datos'], true) && !array_key_exists($key, $input['colores'])) continue;
+            $color = $input['colores'][$key] ?? null;
+            if (!is_string($color) || !preg_match('/^#[a-f0-9]{6}$/iD', $color)) return null;
+            $appearance['colores'][$key] = strtolower($color);
+        }
+    }
     $normalized = [];
     foreach ($places as $province => $sectors) {
         if (!is_string($province) || trim($province) === '' || strlen($province) > 100 || !is_array($sectors) || !$sectors || count($sectors) > 150) return null;
@@ -26,7 +53,7 @@ function registration_options(mixed $input): ?array {
             ? array_map(fn($sectors) => array_values(array_unique($sectors)), $normalized)
             : (object)[],
         'cargos' => ['Pastor Principal', 'Pastor', 'Líder'],
-    ];
+    ] + $appearance;
 }
 
 function registration_event(array $event, array $options): array {
@@ -67,7 +94,7 @@ function public_registration(Database $db, string $eventId, bool $submit): void 
         return;
     }
     $requestHash = hash('sha256', $requestKey);
-    $fields = ['nombre'=>180, 'cedula'=>100, 'telefono'=>50, 'correo'=>190, 'provincia'=>100, 'sector'=>100, 'institucion'=>180, 'cargo'=>140];
+    $fields = ['nombre'=>180, 'cedula'=>100, 'telefono'=>50, 'provincia'=>100, 'municipio'=>100, 'sector'=>100, 'institucion'=>180, 'cargo'=>140];
     foreach ($fields as $field => $limit) {
         $value = $data[$field] ?? null;
         if (!is_string($value) || trim($value) === '' || strlen(trim($value)) > $limit) {
@@ -76,9 +103,15 @@ function public_registration(Database $db, string $eventId, bool $submit): void 
         }
         $data[$field] = trim($value);
     }
+    $email = $data['correo'] ?? '';
+    $email = is_string($email) ? trim($email) : $email;
+    if (!is_string($email) || ($email !== '' && (strlen($email) > 190 || !valid_email($email)))) {
+        Response::error('Verifica el correo electrónico.', 422);
+        return;
+    }
     $document = normalize_doc($data['cedula']);
-    if (!$document || strlen($document) > 50 || !valid_email($data['correo']) || !preg_match('/^[+() .0-9-]{7,50}$/D', $data['telefono']) || strlen(preg_replace('/\D/', '', $data['telefono'])) < 7) {
-        Response::error('Verifica el documento, el teléfono y el correo.', 422);
+    if (!$document || strlen($document) > 50 || !preg_match('/^[+() .0-9-]{7,50}$/D', $data['telefono']) || strlen(preg_replace('/\D/', '', $data['telefono'])) < 7) {
+        Response::error('Verifica el documento y el teléfono.', 422);
         return;
     }
     $db->pdo()->beginTransaction();
@@ -98,7 +131,7 @@ function public_registration(Database $db, string $eventId, bool $submit): void 
             Response::error('Ya existe un registro para este documento. Contacta con la organización para recuperar tu pase.', 409);
             return;
         }
-        if (!valid_dominican_location($data['provincia'], $data['sector'])) {
+        if (!valid_dominican_location($data['provincia'], $data['municipio'])) {
             Response::error('Selecciona una provincia y un municipio o distrito municipal válidos.', 422);
             return;
         }
@@ -112,9 +145,9 @@ function public_registration(Database $db, string $eventId, bool $submit): void 
             Response::error('El evento todavía no admite inscripciones.', 409);
             return;
         }
-        $db->execute("INSERT INTO guests (id,event_id,guest_type_id,name,document_id,position,institution,email,phone,province,sector,pass_code,registration_request_hash,confirmation)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'aceptado')",
-            [new_id('g_'),$eventId,$type['id'],$data['nombre'],$document,$data['cargo'],$data['institucion'],$data['correo'],$data['telefono'],$data['provincia'],$data['sector'],$code,$requestHash]);
+        $db->execute("INSERT INTO guests (id,event_id,guest_type_id,name,document_id,position,institution,email,phone,province,sector,neighborhood,pass_code,registration_request_hash,confirmation)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'aceptado')",
+            [new_id('g_'),$eventId,$type['id'],$data['nombre'],$document,$data['cargo'],$data['institucion'],$email === '' ? null : $email,$data['telefono'],$data['provincia'],$data['municipio'],$data['sector'],$code,$requestHash]);
         $db->pdo()->commit();
     } finally {
         if ($db->pdo()->inTransaction()) $db->pdo()->rollBack();

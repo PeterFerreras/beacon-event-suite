@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CalendarDays, MapPin } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, MapPin, Pause, Play } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { InstitutionLogos } from "@/components/common/InstitutionLogos";
 import { PublicEventPass } from "@/components/events/PublicEventPass";
@@ -10,6 +10,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { apiClient, type RegistrationForm } from "@/lib/api";
 import { DOMINICAN_LOCATIONS } from "@/lib/dominican-locations";
+import {
+  registrationTheme,
+  legacyRegistrationPoster,
+  registrationColors,
+} from "@/lib/registration-appearance";
 
 export const Route = createFileRoute("/inscripcion/$eventId")({
   head: () => ({ meta: [{ title: "Registro en línea" }, { name: "robots", content: "noindex" }] }),
@@ -37,8 +42,8 @@ function RegistrationSelect({
   const descriptionId = `${id}-description`;
   return (
     <div className="space-y-2.5">
-      <Label htmlFor={id} className="font-semibold text-slate-900">
-        {label} <span className="text-[#c91f63]">*</span>
+      <Label htmlFor={id} className="font-semibold">
+        {label} <span className="text-inherit">*</span>
       </Label>
       <select
         id={id}
@@ -56,7 +61,7 @@ function RegistrationSelect({
           <option key={option}>{option}</option>
         ))}
       </select>
-      <p id={descriptionId} className="text-xs leading-relaxed text-slate-600">
+      <p id={descriptionId} className="text-xs leading-relaxed">
         {description}
       </p>
     </div>
@@ -76,6 +81,125 @@ function formatEventDate(date: string) {
 function RegistrationPage() {
   const { eventId } = Route.useParams();
   return <Registration key={eventId} eventId={eventId} />;
+}
+
+function RegistrationImages({ images, eventName }: { images: string[]; eventName: string }) {
+  const [selected, setSelected] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const index = selected % images.length;
+  const image = images[index];
+  const [preview, setPreview] = useState<{ image: string; url: string }>();
+
+  useEffect(() => {
+    if (images.length < 2 || paused || hovered || focused) return;
+    const interval = window.setInterval(() => {
+      if (!document.hidden) setSelected((current) => (current + 1) % images.length);
+    }, 5000);
+    return () => window.clearInterval(interval);
+  }, [images.length, paused, hovered, focused]);
+
+  useEffect(() => {
+    if (!image.startsWith("data:")) return;
+    const controller = new AbortController();
+    let url: string | undefined;
+    void fetch(image, { signal: controller.signal })
+      .then((response) => response.blob())
+      .then((blob) => {
+        if (controller.signal.aborted) return;
+        url = URL.createObjectURL(blob);
+        setPreview({ image, url });
+      })
+      .catch(() => {});
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [image]);
+
+  const previewUrl = image.startsWith("data:")
+    ? preview?.image === image
+      ? preview.url
+      : undefined
+    : image;
+
+  return (
+    <aside
+      className="bg-[var(--registration-poster)] p-4 sm:p-6 lg:p-8"
+      aria-label="Imágenes del evento"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+      }}
+    >
+      <div className="space-y-3 lg:sticky lg:top-8">
+        <a
+          href={previewUrl}
+          target="_blank"
+          rel="noreferrer"
+          aria-label="Abrir afiche completo en una pestaña nueva"
+          className="block rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4"
+        >
+          <img
+            src={image}
+            alt={`${eventName} · Imagen ${index + 1} de ${images.length}`}
+            className="mx-auto max-h-[28rem] w-full rounded-lg object-contain lg:max-h-[75vh]"
+          />
+        </a>
+        {images.length > 1 && (
+          <div className="mx-auto flex w-fit items-center gap-3 rounded-full bg-white p-1 text-slate-900 shadow">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="rounded-full"
+              aria-label="Imagen anterior"
+              onClick={() => setSelected((index + images.length - 1) % images.length)}
+            >
+              <ChevronLeft aria-hidden="true" />
+            </Button>
+            <span
+              className="text-sm tabular-nums"
+              aria-live={paused || hovered || focused ? "polite" : "off"}
+            >
+              {index + 1} de {images.length}
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="rounded-full"
+              aria-label="Imagen siguiente"
+              onClick={() => setSelected((index + 1) % images.length)}
+            >
+              <ChevronRight aria-hidden="true" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="rounded-full"
+              aria-label={paused ? "Reanudar rotación" : "Pausar rotación"}
+              onClick={() => setPaused((current) => !current)}
+            >
+              {paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
+            </Button>
+          </div>
+        )}
+        <a
+          href={previewUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="mx-auto block w-fit rounded px-3 py-1 text-sm font-medium text-[color:var(--registration-poster-text)] underline"
+        >
+          Abrir afiche completo
+        </a>
+      </div>
+    </aside>
+  );
 }
 
 function Registration({ eventId }: { eventId: string }) {
@@ -123,8 +247,12 @@ function Registration({ eventId }: { eventId: string }) {
   }
 
   const data = registration.data;
+  const colors = data?.registro.colores ?? registrationColors;
+  const images = data ? (data.registro.imagenes ?? [legacyRegistrationPoster]) : [];
+  const appearance = registrationTheme(colors);
+  const showInstitutionLogos = data?.registro.mostrarLogosInstitucionales ?? true;
   return (
-    <main className="min-h-screen bg-[#071f5b] px-4 py-8 sm:py-12">
+    <main className="min-h-screen px-4 py-8 sm:py-12" style={appearance}>
       {submit.data ? (
         <div className="mx-auto max-w-2xl space-y-4 rounded-2xl bg-white p-5 shadow-2xl sm:p-8">
           <div className="rounded-xl border-l-4 border-[#9bcf20] bg-[#eef6ff] p-4 text-center">
@@ -132,7 +260,7 @@ function Registration({ eventId }: { eventId: string }) {
               ref={successHeadingRef}
               role="status"
               tabIndex={-1}
-              className="font-semibold text-[#092b75] focus:outline-none"
+              className="font-semibold focus:outline-none"
             >
               Registro confirmado
             </h1>
@@ -148,65 +276,39 @@ function Registration({ eventId }: { eventId: string }) {
           </Button>
         </div>
       ) : (
-        <Card className="mx-auto max-w-7xl overflow-hidden border-0 bg-white py-0 shadow-2xl">
-          <div className="lg:grid lg:grid-cols-[minmax(320px,2fr)_minmax(0,3fr)]">
-            <aside
-              className="bg-[#06265e] p-4 sm:p-6 lg:p-8"
-              aria-label="Información visual del evento"
-            >
-              <div className="lg:sticky lg:top-8">
-                <a
-                  href="/ciami-2026.png"
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label="Abrir afiche completo de CIAMI 2026 en una nueva pestaña"
-                  className="block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d6f46b] focus-visible:ring-offset-4 focus-visible:ring-offset-[#06265e]"
-                >
-                  <img
-                    src="/ciami-2026.png"
-                    alt="Afiche oficial de CIAMI 2026, Congreso Internacional de Actualización Ministerial"
-                    className="mx-auto max-h-[28rem] w-full rounded-lg object-contain shadow-xl lg:max-h-[calc(100vh-6rem)]"
-                  />
-                </a>
-                <p className="mt-4 text-center text-xs leading-5 text-blue-100">
-                  Consulta en el afiche el programa general, horarios y detalles del encuentro.
-                </p>
-                <p className="sr-only">
-                  Datos esenciales del afiche: 11 y 12 de diciembre de 2026, precio US$75 y Becas
-                  disponibles.
-                </p>
-                <a
-                  href="/ciami-2026.png"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mx-auto mt-3 block w-fit text-sm font-semibold text-[#d6f46b] underline decoration-[#d6f46b]/60 underline-offset-4 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d6f46b]"
-                >
-                  Abrir afiche completo
-                </a>
-              </div>
-            </aside>
+        <Card
+          className={`mx-auto overflow-hidden border-x-0 border-t-8 border-b-0 border-[var(--registration-primary)] bg-white py-0 shadow-2xl ${images.length ? "max-w-7xl" : "max-w-3xl"}`}
+        >
+          <div
+            className={
+              images.length ? "lg:grid lg:grid-cols-[minmax(320px,2fr)_minmax(0,3fr)]" : undefined
+            }
+          >
+            {data && images.length > 0 && (
+              <RegistrationImages images={images} eventName={data.nombre} />
+            )}
 
-            <div className="min-w-0 bg-white">
-              <header className="border-t-8 border-[#9bcf20] bg-[#eef6ff] px-6 py-7 sm:px-10 sm:py-9 lg:px-12">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <InstitutionLogos className="h-11 w-32" />
-                  {data?.registro.logo && (
-                    <img
-                      src={data.registro.logo}
-                      alt="Logo del evento"
-                      className="h-11 max-w-28 object-contain"
-                      referrerPolicy="no-referrer"
-                    />
-                  )}
-                </div>
-                <div className="mt-6 border-l-4 border-[#c91f63] pl-4 sm:pl-5">
-                  <p className="text-xs font-bold tracking-[0.18em] text-[#0b5fac] uppercase">
-                    CIAMI 2026 · Registro en línea
-                  </p>
-                  <h1 className="font-display mt-2 text-3xl leading-tight font-bold text-[#092b75] [overflow-wrap:anywhere] sm:text-4xl">
+            <div className="min-w-0 bg-[var(--registration-fields)]">
+              <header className="bg-[var(--registration-header)] px-6 py-7 text-[var(--registration-header-text)] sm:px-10 sm:py-9 lg:px-12">
+                {(showInstitutionLogos || data?.registro.logo) && (
+                  <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+                    {showInstitutionLogos && <InstitutionLogos className="h-11 w-32" />}
+                    {data?.registro.logo && (
+                      <img
+                        src={data.registro.logo}
+                        alt="Logo del evento"
+                        className="h-11 max-w-28 object-contain"
+                        referrerPolicy="no-referrer"
+                      />
+                    )}
+                  </div>
+                )}
+                <div className="border-l-4 border-[var(--registration-primary)] pl-4 sm:pl-5">
+                  <p className="text-xs font-bold tracking-[0.18em] uppercase">Registro en línea</p>
+                  <h1 className="font-display mt-2 text-3xl leading-tight font-bold [overflow-wrap:anywhere] sm:text-4xl">
                     {data?.nombre ?? "Inscripción al evento"}
                   </h1>
-                  <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600 [overflow-wrap:anywhere] sm:text-base">
+                  <p className="mt-3 max-w-3xl text-sm leading-6 [overflow-wrap:anywhere] sm:text-base">
                     {data?.descripcion?.trim() ||
                       "Completa este formulario para reservar tu participación en este encuentro de actualización, formación y conexión ministerial."}
                   </p>
@@ -234,9 +336,9 @@ function Registration({ eventId }: { eventId: string }) {
                   </div>
                 )}
               </header>
-              <CardContent className="space-y-7 p-6 sm:p-10 lg:px-12 lg:py-11">
+              <CardContent className="space-y-7 p-6 text-[color:var(--registration-fields-text)] sm:p-10 lg:px-12 lg:py-11">
                 {registration.isPending && (
-                  <p role="status" className="text-center text-sm text-slate-600">
+                  <p role="status" className="text-center text-sm">
                     Cargando formulario...
                   </p>
                 )}
@@ -250,13 +352,13 @@ function Registration({ eventId }: { eventId: string }) {
                 )}
                 {data && (
                   <form onSubmit={register} className="space-y-7">
-                    <div className="border-l-4 border-[#c91f63] pl-4">
-                      <h2 className="font-display text-xl font-semibold text-[#092b75]">
+                    <div className="border-l-4 border-current pl-4">
+                      <h2 className="font-display text-xl font-semibold">
                         Reserva tu participación
                       </h2>
-                      <p className="mt-1 text-sm leading-6 text-slate-600">
-                        Completa todos los campos. La información será utilizada para validar tu
-                        acceso al evento.
+                      <p className="mt-1 text-sm leading-6">
+                        Completa los campos obligatorios. La información será utilizada para validar
+                        tu acceso al evento.
                       </p>
                     </div>
                     <fieldset disabled={submit.isPending} className="space-y-8">
@@ -266,7 +368,7 @@ function Registration({ eventId }: { eventId: string }) {
                         <div className="flex items-center gap-3">
                           <h2
                             id="personal-data-title"
-                            className="font-display text-lg font-semibold text-[#092b75]"
+                            className="font-display text-lg font-semibold"
                           >
                             Datos personales
                           </h2>
@@ -298,7 +400,7 @@ function Registration({ eventId }: { eventId: string }) {
                             },
                             {
                               name: "correo",
-                              label: "Correo electrónico",
+                              label: "Correo electrónico (opcional)",
                               description: "Dirección de contacto del participante.",
                               type: "email",
                               auto: "email",
@@ -306,10 +408,12 @@ function Registration({ eventId }: { eventId: string }) {
                             },
                           ].map(({ name, label, description, type, auto, max }) => {
                             const descriptionId = `${name}-description`;
+                            const required = name !== "correo";
                             return (
                               <div key={name} className="space-y-2.5">
-                                <Label htmlFor={name} className="font-semibold text-slate-900">
-                                  {label} <span className="text-[#c91f63]">*</span>
+                                <Label htmlFor={name} className="font-semibold">
+                                  {label}
+                                  {required && " *"}
                                 </Label>
                                 <Input
                                   id={name}
@@ -319,12 +423,9 @@ function Registration({ eventId }: { eventId: string }) {
                                   maxLength={max}
                                   aria-describedby={descriptionId}
                                   className="h-12 rounded-lg border-slate-300 bg-white text-slate-950 focus-visible:border-[#1f6ac6] focus-visible:ring-[#9bcf20]/40"
-                                  required
+                                  required={required}
                                 />
-                                <p
-                                  id={descriptionId}
-                                  className="text-xs leading-relaxed text-slate-600"
-                                >
+                                <p id={descriptionId} className="text-xs leading-relaxed">
                                   {description}
                                 </p>
                               </div>
@@ -335,10 +436,7 @@ function Registration({ eventId }: { eventId: string }) {
 
                       <section aria-labelledby="location-title" className="space-y-4">
                         <div className="flex items-center gap-3">
-                          <h2
-                            id="location-title"
-                            className="font-display text-lg font-semibold text-[#092b75]"
-                          >
+                          <h2 id="location-title" className="font-display text-lg font-semibold">
                             Ubicación
                           </h2>
                           <span className="h-px flex-1 bg-slate-200" />
@@ -354,29 +452,45 @@ function Registration({ eventId }: { eventId: string }) {
                           />
                           <RegistrationSelect
                             key={province}
-                            name="sector"
+                            name="municipio"
                             label="Municipio o distrito municipal"
                             description="Selecciona la demarcación correspondiente a la provincia elegida."
                             options={[...(DOMINICAN_LOCATIONS[province] ?? [])]}
                             disabled={!province}
                           />
+                          <div className="space-y-2.5">
+                            <Label htmlFor="registration-sector" className="font-semibold">
+                              Sector *
+                            </Label>
+                            <Input
+                              id="registration-sector"
+                              name="sector"
+                              maxLength={100}
+                              required
+                              aria-describedby="registration-sector-description"
+                              className="h-12 rounded-lg border-slate-300 bg-white text-slate-950 focus-visible:border-[#1f6ac6] focus-visible:ring-[#9bcf20]/40"
+                            />
+                            <p
+                              id="registration-sector-description"
+                              className="text-xs leading-relaxed"
+                            >
+                              Escribe el nombre de tu sector o barrio.
+                            </p>
+                          </div>
                         </div>
                       </section>
 
                       <section aria-labelledby="ministry-title" className="space-y-4">
                         <div className="flex items-center gap-3">
-                          <h2
-                            id="ministry-title"
-                            className="font-display text-lg font-semibold text-[#092b75]"
-                          >
+                          <h2 id="ministry-title" className="font-display text-lg font-semibold">
                             Información ministerial
                           </h2>
                           <span className="h-px flex-1 bg-slate-200" />
                         </div>
                         <div className="grid gap-5 sm:grid-cols-2">
                           <div className="space-y-2.5">
-                            <Label htmlFor="institucion" className="font-semibold text-slate-900">
-                              {data.registro.etiqueta} <span className="text-[#c91f63]">*</span>
+                            <Label htmlFor="institucion" className="font-semibold">
+                              {data.registro.etiqueta} <span className="text-inherit">*</span>
                             </Label>
                             <Input
                               id="institucion"
@@ -386,10 +500,7 @@ function Registration({ eventId }: { eventId: string }) {
                               className="h-12 rounded-lg border-slate-300 bg-white text-slate-950 focus-visible:border-[#1f6ac6] focus-visible:ring-[#9bcf20]/40"
                               required
                             />
-                            <p
-                              id="institucion-description"
-                              className="text-xs leading-relaxed text-slate-600"
-                            >
+                            <p id="institucion-description" className="text-xs leading-relaxed">
                               Iglesia o institución a la que pertenece.
                             </p>
                           </div>
@@ -413,13 +524,12 @@ function Registration({ eventId }: { eventId: string }) {
                     <Button
                       type="submit"
                       disabled={submit.isPending}
-                      className="h-12 w-full bg-[#0b5fac] text-base font-bold text-white shadow-md hover:bg-[#084a88] focus-visible:ring-[#9bcf20]"
+                      className="h-12 w-full bg-[var(--registration-primary)] text-base font-bold text-[var(--registration-button-text)] shadow-md hover:bg-[var(--registration-primary)] hover:brightness-95 focus-visible:ring-[var(--registration-primary)]"
                     >
                       {submit.isPending ? "Registrando..." : "Confirmar registro"}
                     </Button>
-                    <p className="text-center text-xs text-slate-500">
-                      <span className="font-bold text-[#c91f63]">*</span> Todos los campos son
-                      obligatorios.
+                    <p className="text-center text-xs">
+                      Los campos marcados con <span className="font-bold">*</span> son obligatorios.
                     </p>
                   </form>
                 )}

@@ -10,6 +10,7 @@ export function GuestPassDetails({ guest }: { guest: Guest }) {
     ["Correo", guest.correo],
     ["Teléfono", guest.telefono],
     ["Provincia", guest.provincia],
+    ["Municipio o distrito municipal", guest.municipio],
     ["Sector", guest.sector],
     ["Entrada", guest.llegada],
     ["Salida", guest.salida],

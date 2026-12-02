@@ -17,10 +17,20 @@ export type Visitor = {
   acompanantes: number;
 };
 export type EventStatus = "borrador" | "activo" | "finalizado";
+export type RegistrationColors = {
+  fondo: string;
+  encabezado: string;
+  principal: string;
+  afiche?: string;
+  datos?: string;
+};
 export type RegistrationOptions = {
   habilitado: boolean;
   etiqueta: string;
   logo: string;
+  imagenes?: string[];
+  mostrarLogosInstitucionales?: boolean;
+  colores?: RegistrationColors;
   ubicaciones: Record<string, string[]>;
   cargos: string[];
 };
@@ -37,9 +47,9 @@ export type PublicPass = Pick<Guest, "nombre" | "cargo" | "institucion"> & {
   logo: string;
 };
 export type RegistrationForm = Record<
-  "cedula" | "nombre" | "telefono" | "correo" | "provincia" | "sector" | "institucion" | "cargo",
+  "cedula" | "nombre" | "telefono" | "provincia" | "municipio" | "sector" | "institucion" | "cargo",
   string
->;
+> & { correo?: string };
 export type EventSession = {
   id: string;
   eventoId?: string;
@@ -75,6 +85,7 @@ export type Guest = {
   telefono?: string | null;
   provincia?: string | null;
   sector?: string | null;
+  municipio?: string | null;
   tipo: string;
   confirmacion: GuestConfirmation;
   llegada?: string | null;
