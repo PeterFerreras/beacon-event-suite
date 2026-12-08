@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { EventRegistrationSettings } from "@/components/events/EventRegistrationSettings";
+import { RegistrationLinkActions } from "@/components/events/RegistrationLinkActions";
 import { GuestPassDetails } from "@/components/events/GuestPassDetails";
 import { eventDay, passCodeFromQr } from "@/lib/event-attendance";
 import { GuestImportDialog } from "@/components/events/GuestImportDialog";
@@ -28,6 +29,7 @@ import {
   type CedulaQrResult,
 } from "@/components/common/LazyCedulaQrScanner";
 import { BadgePrintModal, type BadgeData } from "@/components/labels/BadgePrintModal";
+import { matchesGuestSearch } from "@/lib/guest-search";
 import { StatCard } from "@/components/common/StatCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -213,14 +215,7 @@ function EventDetail() {
 
     const q = query.trim().toLowerCase();
     if (q) {
-      list = list.filter(
-        (item) =>
-          item.nombre.toLowerCase().includes(q) ||
-          item.cedula.includes(q) ||
-          item.institucion.toLowerCase().includes(q) ||
-          item.tipo.toLowerCase().includes(q) ||
-          item.correo.toLowerCase().includes(q),
-      );
+      list = list.filter((item) => matchesGuestSearch(item, q));
     }
     return list;
   }, [attendees, query, tab]);
@@ -424,6 +419,7 @@ function EventDetail() {
       <PageHeader
         title={event.nombre}
         subtitle="Gestiona la lista de invitados, visitantes y registro de llegada."
+        actions={<div className="flex flex-wrap gap-2 empty:hidden"><RegistrationLinkActions event={event} /></div>}
       />
 
       <div

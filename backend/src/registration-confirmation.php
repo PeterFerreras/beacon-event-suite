@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/office365-mail.php';
 require_once __DIR__ . '/registration-pass-image.php';
+require_once __DIR__ . '/mail-center.php';
 
 function confirmation_text_color(string $background): string {
     [$red, $green, $blue] = array_map(static function (string $hex): float {
@@ -92,15 +93,29 @@ HTML;
     ];
 }
 
-function send_registration_confirmation(Database $db, array $config, array $event, array $options, string $guestId): string {
+function retry_pass_email(Database $db, string $code, array $config): void {
+    header('Cache-Control: no-store');
+    $guest = $db->one('SELECT id,event_id FROM guests WHERE pass_code=?', [$code]);
+    if (!$guest) { Response::error('Pase no encontrado.', 404); return; }
+    $event = $db->one('SELECT * FROM events WHERE id=?', [$guest['event_id']]);
+    if (!$event) { Response::error('Evento no encontrado.', 404); return; }
+    $options = json_decode($event['public_registration'] ?? 'null', true) ?? [];
+    Response::json(['correoConfirmacion'=>send_registration_confirmation($db, $config, $event, $options, $guest['id'])]);
+}
+
+function send_registration_confirmation(Database $db, array $config, array $event, array $options, string $guestId, bool $force = false): string {
     $lock = 'registration-mail:' . $guestId;
     $locked = false;
+    $logId = null;
     try {
         $locked = (int) ($db->one('SELECT GET_LOCK(?, 0) AS acquired', [$lock])['acquired'] ?? 0) === 1;
         if (!$locked) return 'pendiente';
         $guest = $db->one('SELECT name,position,institution,email,pass_code,invitation_sent_at FROM guests WHERE id=?', [$guestId]);
         if (empty($guest['email'])) return 'sin_correo';
-        if ($guest['invitation_sent_at']) return 'enviado';
+        if ($guest['invitation_sent_at'] && !$force) return 'enviado';
+        $db->execute("INSERT INTO mail_logs (guest_id,recipient,status) VALUES (?,?,'enviando')",[$guestId,$guest['email']]);
+        $logId = $db->pdo()->lastInsertId();
+        $config = mail_effective_config($db,$config);
 
         $baseUrl = rtrim($config['public_base_url'], '/');
         if (!filter_var($baseUrl, FILTER_VALIDATE_URL)
@@ -120,9 +135,15 @@ function send_registration_confirmation(Database $db, array $config, array $even
         $message = registration_confirmation_message($event, $options, $guest, $baseUrl, $passImage);
         send_office365_mail($config, $guest['email'], $message['subject'], $message['contentType'], $message['body']);
         $db->execute('UPDATE guests SET invitation_sent_at=NOW() WHERE id=?', [$guestId]);
+        $db->execute("UPDATE mail_logs SET status='aceptado',finished_at=NOW() WHERE id=?",[$logId]);
         return 'enviado';
     } catch (Throwable $error) {
-        error_log('Correo de inscripción: ' . $error->getMessage());
+        $message = mail_error_text($error,$config);
+        if ($logId !== null) {
+            try { $db->execute("UPDATE mail_logs SET status='fallido',error_message=?,finished_at=NOW() WHERE id=?",[$message,$logId]); }
+            catch (Throwable) { error_log('No se pudo registrar el fallo del correo.'); }
+        }
+        error_log('Correo de inscripcion: ' . $message);
         return 'pendiente';
     } finally {
         if ($locked) {

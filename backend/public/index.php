@@ -17,9 +17,11 @@ require __DIR__ . '/../src/Database.php';
 require __DIR__ . '/../src/Transformers.php';
 require __DIR__ . '/../src/padron.php';
 require __DIR__ . '/../src/auth.php';
+require __DIR__ . '/../src/mail-center.php';
 require __DIR__ . '/../src/event-registration.php';
 require __DIR__ . '/../src/press-registration.php';
 require __DIR__ . '/../src/event-attendance.php';
+require __DIR__ . '/../src/party-access.php';
 if (empty($config['database']['configured'])) {
     Response::error('Falta configurar MySQL. Crea backend/.env o backend/config/database.env con los datos de MonsterASP.', 500);
     exit;
@@ -56,7 +58,10 @@ function route(string $method, string $path, Database $db, array $mail): void { 
         public_registration($db, $m[1], $method === 'POST', $mail); return;
     }
     if ($method === 'GET' && preg_match('#^/api/public/passes/([a-f0-9]{32})$#', $path, $m)) { public_pass($db, $m[1]); return; }
+    if ($method === 'POST' && preg_match('#^/api/public/passes/([a-f0-9]{32})/email$#', $path, $m)) { retry_pass_email($db, $m[1], $mail); return; }
     $user = auth_public_path($method, $path) ? null : require_auth($db);
+    if (mail_center_route($method,$path,$db,$mail,$user)) return;
+    if ($user && party_route($db,$user,$method,$path)) return;
     if (preg_match('#^/api/events/([^/]+)/registration$#', $path, $m) && $method === 'PATCH') {
         require_permission($user, 'events.edit');
         require_event_access($user, $m[1]);
@@ -94,7 +99,7 @@ function route(string $method, string $path, Database $db, array $mail): void { 
     if ($method==='GET' && $path==='/api/visitors/search') { require_permission($user,'visitors.view'); search_visitors($db); return; }
     if (preg_match('#^/api/visitors/([^/]+)/exit$#',$path,$m) && $method==='POST') { require_permission($user,'visitors.register'); close_visit($db,$m[1]); return; }
     if ($method==='GET' && $path==='/api/settings') { Response::json(settings($db)); return; }
-    if ($method==='PATCH' && $path==='/api/settings') { require_permission($user,'settings.manage'); foreach(request_json() as $k=>$v) $db->execute('INSERT INTO settings (setting_key,setting_value) VALUES (?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)',[(string)$k,is_scalar($v)?(string)$v:json_encode($v)]); Response::json(settings($db)); return; }
+    if ($method==='PATCH' && $path==='/api/settings') { require_permission($user,'settings.manage'); $data=request_json(); foreach(array_keys($data) as $key) { if(str_starts_with(strtolower((string)$key),'mail.')) { Response::error('Usa el centro de correo para configurar SMTP.',403);return; } } foreach($data as $k=>$v) $db->execute('INSERT INTO settings (setting_key,setting_value) VALUES (?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)',[(string)$k,is_scalar($v)?(string)$v:json_encode($v)]); Response::json(settings($db)); return; }
     if ($method==='GET' && $path==='/api/users') { require_permission($user,'users.manage'); users_list($db); return; }
     if ($method==='POST' && $path==='/api/users') { require_permission($user,'users.manage'); users_create($db); return; }
     if (preg_match('#^/api/users/([^/]+)/permissions$#',$path,$m) && $method==='PATCH') { require_permission($user,'users.manage'); users_update_access($db,$m[1]); return; }
@@ -152,6 +157,9 @@ function create_guest(Database $db, string $eventId, bool $walkIn): void {
     try {
         $event = $db->one('SELECT status,starts_on,ends_on FROM events WHERE id=? FOR UPDATE',[$eventId]);
         if (!$event) { Response::error('Evento no encontrado',404); return; }
+        if (($walkIn || !empty($d['llegada'])) && party_event_reserved($db,$eventId)) {
+            Response::error('Usa el control de fiestas para autorizar la entrada.',409); return;
+        }
         if ($walkIn && $event['status'] === 'finalizado') { Response::error('El evento está finalizado.',409); return; }
         if ($day !== null && (!valid_date($day) || $day < $event['starts_on'] || $day > $event['ends_on'])) {
             Response::error('La fecha de asistencia debe pertenecer al evento.',422); return;
@@ -225,7 +233,44 @@ function dashboard(Database $db,array $user): void { $today=event_today();$restr
 function admin_user_row(Database $db,array $row): array { $user=enrich_user_access($db,['id'=>$row['id'],'name'=>$row['nombre'],'email'=>$row['correo'],'role'=>$row['rol']]); return $row+['permisos'=>array_values($user['permissions']??[]),'accesoTodosEventos'=>$user['role']===ROLE_ADMIN||!empty($user['all_events']),'eventoIds'=>array_values($user['event_ids']??[])]; }
 function users_list(Database $db): void { $rows=$db->all('SELECT id,name AS nombre,role AS rol,email AS correo,active AS activo,created_at AS creado FROM users ORDER BY name'); Response::json(array_map(fn($row)=>admin_user_row($db,$row),$rows)); }
 function valid_user_role(string $role): bool { return in_array($role,[ROLE_ADMIN,ROLE_EVENTOS,ROLE_VISITANTES],true); }
-function users_create(Database $db): void { $d=request_json(); $name=str_input($d,'nombre'); $email=normalize_email(str_input($d,'correo')); $role=str_input($d,'rol',ROLE_VISITANTES); $password=str_input($d,'password','123'); if(!$name||!$email){Response::error('Nombre y correo son obligatorios',422);return;} if(!valid_email($email)){Response::error('El correo no es valido',422);return;} if(!valid_user_role($role)){Response::error('Rol invalido',422);return;} if(strlen((string)$password)<3){Response::error('La contraseña debe tener al menos 3 caracteres',422);return;} if($db->one('SELECT id FROM users WHERE LOWER(email)=?',[$email])){Response::error('Ya existe un usuario con ese correo',409);return;} $id=new_id('u_'); $db->pdo()->beginTransaction(); try{$db->execute('INSERT INTO users (id,name,role,email,password_hash,active) VALUES (?,?,?,?,?,1)',[$id,$name,$role,$email,password_hash((string)$password,PASSWORD_DEFAULT)]);$db->execute('INSERT INTO user_event_scope (user_id,access_all) VALUES (?,1)',[$id]);foreach(PERMISSION_DEFAULTS[$role]??[] as $permission)$db->execute('INSERT INTO user_permissions (user_id,permission_key) VALUES (?,?)',[$id,$permission]);$db->pdo()->commit();}catch(Throwable $error){if($db->pdo()->inTransaction())$db->pdo()->rollBack();throw $error;} $row=$db->one('SELECT id,name AS nombre,role AS rol,email AS correo,active AS activo FROM users WHERE id=?',[$id]);Response::json(admin_user_row($db,$row),201); }
+function users_create(Database $db): void {
+    $data = request_json();
+    $name = str_input($data,'nombre');
+    $email = normalize_email(str_input($data,'correo'));
+    $role = str_input($data,'rol',ROLE_VISITANTES);
+    $password = str_input($data,'password','123');
+    if (!$name || !valid_email($email) || !valid_user_role($role) || strlen((string)$password)<3) {
+        Response::error('Verifica el nombre, correo, rol y contraseña.',422); return;
+    }
+    $eventId = $data['eventoId'] ?? '';
+    $allEvents = $role === ROLE_ADMIN || bool_input($data,'accesoTodosEventos',false);
+    if (!$allEvents && (!is_string($eventId) || ($eventId !== '' && !$db->one('SELECT id FROM events WHERE id=?',[$eventId])))) {
+        Response::error('Selecciona un evento válido.',422); return;
+    }
+    if ($db->one('SELECT id FROM users WHERE LOWER(email)=?',[$email])) {
+        Response::error('Ya existe un usuario con ese correo.',409); return;
+    }
+    $id = new_id('u_');
+    $pdo = $db->pdo();
+    $pdo->beginTransaction();
+    try {
+        $db->execute('INSERT INTO users (id,name,role,email,password_hash,active) VALUES (?,?,?,?,?,1)',
+            [$id,$name,$role,$email,password_hash((string)$password,PASSWORD_DEFAULT)]);
+        $db->execute('INSERT INTO user_event_scope (user_id,access_all) VALUES (?,?)',[$id,$allEvents ? 1 : 0]);
+        if (!$allEvents && $eventId !== '') {
+            $db->execute('INSERT INTO user_event_access (user_id,event_id) VALUES (?,?)',[$id,$eventId]);
+        }
+        foreach (PERMISSION_DEFAULTS[$role] ?? [] as $permission) {
+            if (!$allEvents && $permission === 'events.create') continue;
+            $db->execute('INSERT INTO user_permissions (user_id,permission_key) VALUES (?,?)',[$id,$permission]);
+        }
+        $pdo->commit();
+    } finally {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+    }
+    $row = $db->one('SELECT id,name AS nombre,role AS rol,email AS correo,active AS activo FROM users WHERE id=?',[$id]);
+    Response::json(admin_user_row($db,$row),201);
+}
 function users_update(Database $db,string $id): void { $d=request_json(); if(!$db->one('SELECT id FROM users WHERE id=?',[$id])){Response::error('Usuario no encontrado',404);return;} $sets=[];$p=[]; if(array_key_exists('nombre',$d)){ $name=str_input($d,'nombre',''); if(!$name){Response::error('El nombre es obligatorio',422);return;} $sets[]='name=?'; $p[]=$name; } if(array_key_exists('correo',$d)){ $email=normalize_email(str_input($d,'correo')); if(!$email||!valid_email($email)){Response::error('El correo no es valido',422);return;} if($db->one('SELECT id FROM users WHERE LOWER(email)=? AND id<>?',[$email,$id])){Response::error('Ya existe otro usuario con ese correo',409);return;} $sets[]='email=?'; $p[]=$email; } if(array_key_exists('rol',$d)){ $role=str_input($d,'rol'); if(!valid_user_role($role)){Response::error('Rol invalido',422);return;} $sets[]='role=?'; $p[]=$role; } if(array_key_exists('activo',$d)){ $sets[]='active=?'; $p[]=bool_input($d,'activo',true)?1:0; } if(!$sets){ users_list($db); return; } $p[]=$id; $db->execute('UPDATE users SET '.implode(',',$sets).' WHERE id=?',$p); if(in_array('active=?',$sets,true))$db->execute('DELETE FROM auth_sessions WHERE user_id=? AND (SELECT active FROM users WHERE id=?)=0',[$id,$id]); Response::json($db->one('SELECT id,name AS nombre,role AS rol,email AS correo,active AS activo FROM users WHERE id=?',[$id])); }
 function users_reset_password(Database $db,string $id): void { if(!$db->one('SELECT id FROM users WHERE id=?',[$id])){Response::error('Usuario no encontrado',404);return;} $d=request_json(); $password=str_input($d,'password','123'); if(strlen($password)<3){Response::error('La contraseña debe tener al menos 3 caracteres',422);return;} $db->execute('UPDATE users SET password_hash=? WHERE id=?',[password_hash($password,PASSWORD_DEFAULT),$id]); $db->execute('DELETE FROM auth_sessions WHERE user_id=?',[$id]); Response::json(['updated'=>true,'temporaryPassword'=>$password]); }
 function valid_permissions(): array { return ['dashboard.view','visitors.view','visitors.register','events.view','events.create','events.edit','guests.view','guests.create','guests.edit','guests.import','guests.delete','attendance.manage','labels.view','reports.view','settings.manage','users.manage']; }
@@ -237,7 +282,7 @@ function users_update_access(Database $db,string $id): void {
     try{$db->execute('DELETE FROM user_permissions WHERE user_id=?',[$id]);if($row['role']!==ROLE_ADMIN)foreach($permissions as $permission)$db->execute('INSERT INTO user_permissions (user_id,permission_key) VALUES (?,?)',[$id,$permission]);$db->execute('INSERT INTO user_event_scope (user_id,access_all) VALUES (?,?) ON DUPLICATE KEY UPDATE access_all=VALUES(access_all)',[$id,$all?1:0]);$db->execute('DELETE FROM user_event_access WHERE user_id=?',[$id]);if(!$all)foreach($eventIds as $eventId)if($db->one('SELECT id FROM events WHERE id=?',[$eventId]))$db->execute('INSERT INTO user_event_access (user_id,event_id) VALUES (?,?)',[$id,$eventId]);$db->execute('DELETE FROM auth_sessions WHERE user_id=?',[$id]);$db->pdo()->commit();}catch(Throwable $error){if($db->pdo()->inTransaction())$db->pdo()->rollBack();throw $error;}
     $updated=$db->one('SELECT id,name AS nombre,role AS rol,email AS correo,active AS activo,created_at AS creado FROM users WHERE id=?',[$id]);Response::json(admin_user_row($db,$updated));
 }
-function settings(Database $db): array { $out=[]; foreach($db->all('SELECT setting_key,setting_value FROM settings') as $r)$out[$r['setting_key']]=$r['setting_value']; return $out; }
+function settings(Database $db): array { $out=[]; foreach($db->all("SELECT setting_key,setting_value FROM settings WHERE setting_key NOT LIKE 'mail.%'") as $r)$out[$r['setting_key']]=$r['setting_value']; return $out; }
 function create_guest_type(Database $db): void { $name=str_input(request_json(),'nombre'); if(!$name){Response::error('El nombre del tipo es obligatorio',422);return;} if($db->one('SELECT id FROM guest_types WHERE LOWER(name)=LOWER(?)',[$name])){Response::error('Ya existe un tipo de invitado con ese nombre',409);return;} $id=new_id('gt_'); $db->execute('INSERT INTO guest_types (id,name,color,sort_order) VALUES (?,?,?,?)',[$id,$name,'#1d4ed8',100]); Response::json($db->one('SELECT id,name AS nombre,color FROM guest_types WHERE id=?',[$id]),201); }
 function report(Database $db,string $type,array $user): void {
   $format=strtolower((string)($_GET['format']??'json'));

@@ -21,6 +21,7 @@ export type AppModule =
   | "reportes"
   | "configuracion"
   | "usuarios"
+  | "correo"
   | "asistencia";
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -54,6 +55,7 @@ const modulePermission: Record<AppModule, PermissionKey> = {
   reportes: "reports.view",
   configuracion: "settings.manage",
   usuarios: "users.manage",
+  correo: "settings.manage",
 };
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -114,6 +116,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           user.permisos?.includes(permission)),
       canAccess: (module) => {
         if (!user) return false;
+        if (module === "correo") return user.rol === "Administrador";
         const permission = modulePermission[module];
         return (
           user.rol === "Administrador" ||
@@ -161,6 +164,7 @@ export function firstAllowedPath(user: AuthUser | null) {
 }
 
 export function moduleForPath(pathname: string): AppModule | null {
+  if (pathname.startsWith("/correo")) return "correo";
   if (pathname.startsWith("/dashboard")) return "dashboard";
   if (pathname.startsWith("/visitantes")) return "visitantes";
   if (pathname.startsWith("/registro")) return "registro";

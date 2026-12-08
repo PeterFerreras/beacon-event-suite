@@ -116,12 +116,13 @@ function Usuarios() {
     password: "123",
   });
   const [accessUser, setAccessUser] = useState<AdminUser | null>(null);
+  const [eventScope, setEventScope] = useState("");
   const { data: users = [], isLoading } = useQuery({
     queryKey: ["users"],
     queryFn: apiClient.users,
     enabled: canAccess("usuarios"),
   });
-  const { data: events = [] } = useQuery({
+  const { data: events = [], error: eventsError } = useQuery({
     queryKey: ["events"],
     queryFn: apiClient.events,
     enabled: canAccess("usuarios"),
@@ -132,6 +133,7 @@ function Usuarios() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["users"] });
       setForm({ nombre: "", correo: "", rol: "Gestor de visitantes", password: "123" });
+      setEventScope("");
       toast.success("Usuario creado");
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : "No se pudo crear el usuario"),
@@ -191,7 +193,11 @@ function Usuarios() {
       toast.error("Nombre y correo son obligatorios");
       return;
     }
-    createUser.mutate(form);
+    createUser.mutate({
+      ...form,
+      accesoTodosEventos: eventScope === "all",
+      eventoId: eventScope === "all" ? undefined : eventScope,
+    });
   }
 
   return (
@@ -207,18 +213,20 @@ function Usuarios() {
             <UserCog className="h-5 w-5 text-primary" /> Nuevo usuario
           </CardTitle>
         </CardHeader>
-        <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <div className="lg:col-span-1">
-            <Label>Nombre</Label>
+            <Label htmlFor="new-user-name">Nombre</Label>
             <Input
+              id="new-user-name"
               className="mt-1.5"
               value={form.nombre}
               onChange={(e) => setForm((c) => ({ ...c, nombre: e.target.value }))}
             />
           </div>
           <div className="lg:col-span-1">
-            <Label>Correo</Label>
+            <Label htmlFor="new-user-email">Correo</Label>
             <Input
+              id="new-user-email"
               className="mt-1.5"
               type="email"
               value={form.correo}
@@ -226,8 +234,9 @@ function Usuarios() {
             />
           </div>
           <div>
-            <Label>Rol</Label>
+            <Label htmlFor="new-user-role">Rol</Label>
             <select
+              id="new-user-role"
               className="mt-1.5 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
               value={form.rol}
               onChange={(e) => setForm((c) => ({ ...c, rol: e.target.value as UserRole }))}
@@ -238,6 +247,21 @@ function Usuarios() {
                 </option>
               ))}
             </select>
+          </div>
+          <div>
+            <Label htmlFor="new-user-event">Acceso a eventos</Label>
+            <select
+              id="new-user-event"
+              className="mt-1.5 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+              value={form.rol === "Administrador" ? "all" : eventScope}
+              disabled={form.rol === "Administrador"}
+              onChange={(e) => setEventScope(e.target.value)}
+            >
+              <option value="">Sin eventos asignados</option>
+              <option value="all">Todos los eventos</option>
+              {events.map(event => <option key={event.id} value={event.id}>{event.nombre} · {event.fechaInicio}</option>)}
+            </select>
+            {eventsError && <p role="alert" className="mt-1 text-xs text-destructive">No se pudo cargar la lista de eventos.</p>}
           </div>
           <div>
             <Label>Contraseña temporal</Label>
@@ -267,6 +291,7 @@ function Usuarios() {
                 <TableHead>Usuario</TableHead>
                 <TableHead>Correo</TableHead>
                 <TableHead>Rol</TableHead>
+                <TableHead>Acceso a eventos</TableHead>
                 <TableHead>Estado</TableHead>
                 <TableHead className="text-right">Acciones</TableHead>
               </TableRow>
@@ -274,7 +299,7 @@ function Usuarios() {
             <TableBody>
               {isLoading && (
                 <TableRow>
-                  <TableCell colSpan={5} className="py-8 text-center text-sm text-muted-foreground">
+                  <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
                     Cargando usuarios...
                   </TableCell>
                 </TableRow>
@@ -284,6 +309,7 @@ function Usuarios() {
                   <UserRow
                     key={u.id}
                     user={u}
+                    eventNames={events.filter(event => u.eventoIds?.includes(event.id)).map(event => event.nombre)}
                     onSave={(payload) => updateUser.mutate({ id: u.id, payload })}
                     onReset={(password) => resetPassword.mutate({ id: u.id, password })}
                     onPermissions={() => setAccessUser(u)}
@@ -311,11 +337,13 @@ function Usuarios() {
 
 function UserRow({
   user,
+  eventNames,
   onSave,
   onReset,
   onPermissions,
 }: {
   user: AdminUser;
+  eventNames: string[];
   onSave: (payload: { rol: UserRole; activo: boolean }) => void;
   onReset: (password: string) => void;
   onPermissions: () => void;
@@ -343,6 +371,10 @@ function UserRow({
           ))}
         </select>
       </TableCell>
+      <TableCell className="max-w-56 whitespace-normal break-words text-sm">
+        {user.rol === "Administrador" || user.accesoTodosEventos ? "Todos los eventos"
+          : eventNames.length ? eventNames.join(", ") : "Sin eventos"}
+      </TableCell>
       <TableCell>
         <button type="button" onClick={() => setActivo((v) => !v)}>
           <Badge
@@ -359,7 +391,7 @@ function UserRow({
       <TableCell className="text-right">
         <div className="flex flex-wrap justify-end gap-2">
           <Button size="sm" variant="outline" onClick={onPermissions}>
-            <ShieldCheck className="mr-1 h-3 w-3" /> Permisos
+            <ShieldCheck className="mr-1 h-3 w-3" /> Eventos y permisos
           </Button>
           <Input
             className="h-9 w-32"
@@ -403,9 +435,9 @@ function AccessDialog({
 
   useEffect(() => {
     if (user) {
-      setPermisos(user.permisos.filter((item): item is PermissionKey => item !== "*"));
-      setAllEvents(user.accesoTodosEventos);
-      setEventIds(user.eventoIds);
+      setPermisos((user.permisos ?? []).filter((item): item is PermissionKey => item !== "*"));
+      setAllEvents(user.accesoTodosEventos === true);
+      setEventIds(user.eventoIds ?? []);
     }
   }, [user]);
 
@@ -453,7 +485,7 @@ function AccessDialog({
               </div>
             </section>
             <section>
-              <h3 className="mb-3 font-medium">Eventos visibles</h3>
+              <h3 className="mb-3 font-medium">Eventos asignados</h3>
               <label className="mb-3 flex items-center gap-3 rounded-md border p-3">
                 <Checkbox
                   checked={allEvents}

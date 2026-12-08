@@ -20,6 +20,8 @@ ACTUALIZAR UN SITIO EXISTENTE
    backend/database/03-permisos-granulares.sql
    backend/database/04-inscripcion-publica.sql
    backend/database/05-sector-inscripcion.sql
+   backend/database/06-centro-correo.sql
+   backend/database/07-control-fiestas.sql
 7. Reinicia el sitio.
 8. Cierra todas las pestañas antiguas y abre el sitio con Ctrl+F5.
 9. Comprueba:
@@ -32,7 +34,7 @@ INSTALACION NUEVA
 2. Abre phpMyAdmin y selecciona esa base.
 3. Importa backend/database/00-esquema-instalacion-nueva.sql.
 4. Importa backend/database/01-datos-iniciales.sql.
-5. Habilita PHP 8.3 o posterior en Websites > Manage > Scripting.
+5. Habilita PHP 8.2 o posterior en Websites > Manage > Scripting.
 6. Configura MySQL con una de estas opciones:
    - Copia backend/.env.example como backend/.env.
    - Si WebFTP no admite archivos ocultos, copia

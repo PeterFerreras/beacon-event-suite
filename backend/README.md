@@ -35,16 +35,57 @@ En el detalle de un evento, abre **Inscripción en línea** para habilitar el fo
 
 ## Envío básico de correo
 
-La prueba usa `smtp.office365.com:587` con STARTTLS y requiere la extensión cURL de PHP. Define el buzón de Microsoft 365 y su contraseña en el entorno del servidor o en `backend/.env`.
+## Control de acceso a tres fiestas
+
+Aplica `database/2026-12-08-party-access.sql` antes de publicar. Desde
+**Asistencia > Control de fiestas**, un administrador selecciona tres sesiones
+de fechas distintas e importa un Excel o CSV por sesión con columnas
+`Nombre` y `Cedula`. Usa texto de 11 dígitos para preservar los ceros. La
+activación valida las tres listas juntas y rechaza cédulas repetidas.
+
+Para delegar, asigna **Ver eventos**, **Ver invitados** o **Registrar
+asistencia** según haga falta y limita la cuenta en **Usuarios > Permisos >
+Eventos visibles**. Para separar operadores por fiesta, usa tres eventos:
+el alcance de un usuario se asigna por evento, no por sesión.
+
+El operador coteja el documento, introduce la cédula y pulsa Enter. Una
+operación registra la entrada, el operador, la hora y el puesto. La señal de
+entrada autorizada indica que se puede colocar la banda. El control funciona
+en línea, sin reingreso ni admisión fuera del
+día asignado. El administrador puede registrar una excepción de horario
+dentro del mismo día con motivo obligatorio.
+
+## Centro de correo
+
+Aplica `database/2026-12-08-mail-center.sql` antes de publicar esta version.
+El modulo `/correo` solo admite administradores. Permite configurar SMTP,
+enviar una prueba, consultar confirmaciones pendientes y reenviar el mismo pase.
+El historial distingue `enviando`, `aceptado` por SMTP y `fallido`; no acredita
+entrega en la bandeja del destinatario. Los registros antiguos no tienen detalle
+de errores historicos. No hay reintentos automaticos en segundo plano.
+
+La configuracion del modulo tiene prioridad sobre MAIL_ del entorno. La
+contrasena se cifra con AES-256-GCM; conserva una copia privada de
+`backend/private/mail.key` junto con los respaldos de la base. Esta carpeta no
+se incluye en el despliegue ni en Git. Sin esa clave, hay que volver a configurar
+la contrasena SMTP. El proceso PHP necesita permiso de escritura en esa carpeta.
+
+### Configuracion por entorno
+
+El envio usa SMTP con cURL de PHP. Configura el servidor y las credenciales en el entorno privado. Para MonsterASP, autentica con el buzon postmaster y usa el alias eventos como remitente, si el servidor autoriza ese alias. El alias no necesita una contrasena independiente.
 
 ```dotenv
 MAIL_FROM_ADDRESS=
 MAIL_FROM_NAME="Alcaldía de Santo Domingo Este"
+MAIL_SMTP_HOST=SERVIDOR-SMTP-DEL-PANEL
+MAIL_SMTP_PORT=587
+MAIL_SMTP_ENCRYPTION=starttls
+MAIL_SMTP_USERNAME=postmaster@TU-DOMINIO
 MAIL_SMTP_PASSWORD=
 MAIL_PUBLIC_BASE_URL=https://eventos.example.com
 ```
 
-El buzón debe tener habilitado SMTP AUTH y la organización debe permitir la autenticación básica. Consulta la [configuración de SMTP AUTH de Microsoft](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/authenticated-client-smtp-submission).
+Usa en MAIL_FROM_ADDRESS la direccion completa del alias eventos. MAIL_SMTP_PASSWORD corresponde al buzon postmaster. Copia del panel SMTP el host, puerto y cifrado: starttls o ssl. Sin configuracion explicita de host, la app conserva el servidor anterior smtp.office365.com. No guardes contrasenas en archivos versionados.
 
 Desde el servidor, ejecuta este comando con una dirección tuya para enviar un correo de prueba.
 

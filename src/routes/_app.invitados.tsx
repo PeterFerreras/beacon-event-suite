@@ -10,6 +10,7 @@ import {
   Mail,
   Plus,
   Printer,
+  RefreshCw,
   Search,
   Upload,
   X,
@@ -47,6 +48,7 @@ import {
 } from "@/components/ui/table";
 import { apiClient, type GuestConfirmation, type GuestImportRow } from "@/lib/api";
 import { eventDay } from "@/lib/event-attendance";
+import { matchesGuestSearch } from "@/lib/guest-search";
 import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 
@@ -192,10 +194,12 @@ function Invitados() {
   const day = eventDay(ev);
   const importEvent = events.find((e) => e.id === importEventId);
 
-  const { data: guestList = [], isLoading } = useQuery({
+  const { data: guestList = [], isLoading, isFetching, error: guestError, refetch } = useQuery({
     queryKey: ["guests", evId, day, "prensa"],
     queryFn: () => apiClient.guestsWithPress(evId, day),
     enabled: !!evId,
+    refetchInterval: 15_000,
+    refetchOnWindowFocus: true,
   });
 
   useEffect(() => {
@@ -264,16 +268,7 @@ function Invitados() {
   });
 
   const list = useMemo(() => {
-    const search = q.trim().toLowerCase();
-    if (!search) return guestList;
-    const document = search.replace(/[^a-z0-9]/g, "");
-    return guestList.filter(
-      (guest) =>
-        guest.nombre.toLowerCase().includes(search) ||
-        guest.institucion?.toLowerCase().includes(search) ||
-        guest.tipo.toLowerCase().includes(search) ||
-        (document && guest.cedula.toLowerCase().replace(/[^a-z0-9]/g, "").includes(document)),
-    );
+    return guestList.filter(guest => matchesGuestSearch(guest, q));
   }, [guestList, q]);
   const totalPages = Math.max(1, Math.ceil(list.length / GUESTS_PER_PAGE));
   const pagedList = useMemo(
@@ -394,6 +389,9 @@ function Invitados() {
         subtitle="Administre confirmaciones tipo Outlook e imprima etiquetas de invitados."
         actions={
           <>
+            <Button variant="outline" onClick={() => refetch()} disabled={!evId || isFetching}>
+              <RefreshCw className={`mr-2 h-4 w-4 ${isFetching ? "animate-spin" : ""}`} /> Actualizar
+            </Button>
             <Button
               variant="outline"
               onClick={openImportDialog}
@@ -454,6 +452,13 @@ function Invitados() {
               </TableRow>
             </TableHeader>
             <TableBody>
+              {guestError && (
+                <TableRow>
+                  <TableCell colSpan={7} role="alert" className="py-6 text-center text-destructive">
+                    No se pudo actualizar la lista: {guestError.message}
+                  </TableCell>
+                </TableRow>
+              )}
               {isLoading && (
                 <TableRow>
                   <TableCell colSpan={7} className="py-8 text-center text-sm text-muted-foreground">
@@ -461,10 +466,10 @@ function Invitados() {
                   </TableCell>
                 </TableRow>
               )}
-              {!isLoading && list.length === 0 && (
+              {!isLoading && !guestError && list.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={7} className="py-8 text-center text-sm text-muted-foreground">
-                    No hay invitados registrados.
+                    {q.trim() ? "No hay invitados que coincidan con la busqueda." : "No hay invitados registrados en este evento."}
                   </TableCell>
                 </TableRow>
               )}

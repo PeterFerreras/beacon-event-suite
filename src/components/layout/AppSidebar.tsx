@@ -4,6 +4,7 @@ import {
   ClipboardCheck,
   FileBarChart,
   LayoutDashboard,
+  Mail,
   Settings,
   Tag,
   UserCheck,
@@ -51,6 +52,7 @@ const nav = [
       { title: "Etiquetas", url: "/etiquetas", icon: Tag },
       { title: "Reportes", url: "/reportes", icon: FileBarChart },
       { title: "Configuracion", url: "/configuracion", icon: Settings },
+      { title: "Correo", url: "/correo", icon: Mail },
     ],
   },
 ];

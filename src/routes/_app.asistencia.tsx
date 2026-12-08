@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/common/PageHeader";
 import { StatCard } from "@/components/common/StatCard";
 import { LazyCedulaQrScanner } from "@/components/common/LazyCedulaQrScanner";
 import { GuestPassDetails } from "@/components/events/GuestPassDetails";
+import { PartyAccess } from "@/components/events/PartyAccess";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -129,6 +130,7 @@ function Asistencia() {
         title="Registro de asistencia"
         subtitle="Consulta la asistencia de cada día y registra entradas y salidas."
       />
+      <PartyAccess events={events.data ?? []} />
       <div className="grid gap-4 sm:grid-cols-3">
         <StatCard label="Confirmados" value={confirmed.length} icon={Users} />
         <StatCard

@@ -8,6 +8,8 @@
     "dev:https": "vite dev --host 0.0.0.0",
     "build": "vite build",
     "build:monsterasp": "vite build --config vite.monsterasp.config.ts",
+    "deploy": "powershell -NoProfile -ExecutionPolicy Bypass -File deploy/monsterasp/publish.ps1",
+    "deploy:check": "powershell -NoProfile -ExecutionPolicy Bypass -File deploy/monsterasp/publish.ps1 -DryRun",
     "build:dev": "vite build --mode development",
     "preview": "vite preview",
     "lint": "eslint .",

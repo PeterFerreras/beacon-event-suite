@@ -207,6 +207,8 @@ function Registration({ eventId }: { eventId: string }) {
   const requestKey = useRef("");
   const successHeadingRef = useRef<HTMLHeadingElement>(null);
   const storageKey = `event-registration-request:${eventId}`;
+  const passStorageKey = `event-registration-pass:${eventId}`;
+  const [savedPass, setSavedPass] = useState<{ codigo: string; correoConfirmacion?: string } | null>(null);
   const registration = useQuery({
     queryKey: ["public-registration", eventId],
     queryFn: () => apiClient.registration(eventId),
@@ -214,13 +216,31 @@ function Registration({ eventId }: { eventId: string }) {
   });
   const submit = useMutation({
     mutationFn: (form: RegistrationForm) => apiClient.register(eventId, form, requestKey.current),
-    onSuccess: clearRequestKey,
+    onSuccess: saveConfirmation,
   });
   const retryEmail = useMutation({
-    mutationFn: (form: RegistrationForm) => apiClient.register(eventId, form, requestKey.current),
-    onSuccess: clearRequestKey,
+    mutationFn: (code: string) => apiClient.retryPassEmail(code),
+    onSuccess: (result) => {
+      const code = submit.data?.codigo ?? savedPass?.codigo;
+      if (code) saveConfirmation({ codigo: code, ...result });
+    },
   });
-  const mailStatus = retryEmail.data?.correoConfirmacion ?? submit.data?.correoConfirmacion;
+  const confirmation = savedPass ?? submit.data;
+  const mailStatus = retryEmail.data?.correoConfirmacion ?? confirmation?.correoConfirmacion;
+
+  function saveConfirmation(result: { codigo: string; correoConfirmacion?: string }) {
+    setSavedPass(result);
+    try { localStorage.setItem(passStorageKey, JSON.stringify(result)); } catch { /* Storage may be disabled. */ }
+    clearRequestKey(result);
+  }
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(passStorageKey) ?? 'null');
+      if (saved && /^[a-f0-9]{32}$/.test(saved.codigo)) setSavedPass(saved);
+      else setSavedPass(null);
+    } catch { setSavedPass(null); }
+  }, [passStorageKey]);
 
   function clearRequestKey(result: { correoConfirmacion?: string }) {
     if (result.correoConfirmacion !== "pendiente") {
@@ -262,7 +282,7 @@ function Registration({ eventId }: { eventId: string }) {
   const showInstitutionLogos = data?.registro.mostrarLogosInstitucionales ?? true;
   return (
     <main className="min-h-screen px-4 py-8 sm:py-12" style={appearance}>
-      {submit.data ? (
+      {confirmation ? (
         <div className="mx-auto max-w-2xl space-y-4 rounded-2xl bg-white p-5 shadow-2xl sm:p-8">
           <div className="rounded-xl border-l-4 border-[#9bcf20] bg-[#eef6ff] p-4 text-center">
             <h1
@@ -290,20 +310,25 @@ function Registration({ eventId }: { eventId: string }) {
                   type="button"
                   size="sm"
                   variant="outline"
-                  disabled={retryEmail.isPending || !submit.variables}
-                  onClick={() => submit.variables && retryEmail.mutate(submit.variables)}
+                  disabled={retryEmail.isPending}
+                  onClick={() => retryEmail.mutate(confirmation.codigo)}
                 >
                   Reintentar envío
                 </Button>
+                {retryEmail.isError && <p role="alert" className="text-sm text-red-700">{retryEmail.error.message}</p>}
               </div>
             )}
           </div>
-          <PublicEventPass code={submit.data.codigo} />
+          <PublicEventPass code={confirmation.codigo} />
           <Button asChild variant="outline" className="w-full border-[#1f6ac6] text-[#092b75]">
-            <Link to="/pase/$code" params={{ code: submit.data.codigo }}>
+            <Link to="/pase/$code" params={{ code: confirmation.codigo }}>
               Abrir enlace del pase
             </Link>
           </Button>
+          <Button variant="ghost" className="w-full" onClick={() => {
+            try { localStorage.removeItem(passStorageKey); sessionStorage.removeItem(storageKey); } catch { /* Storage may be disabled. */ }
+            setSavedPass(null); submit.reset(); retryEmail.reset(); requestKey.current = '';
+          }}>Registrar otra persona</Button>
         </div>
       ) : (
         <Card

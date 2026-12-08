@@ -19,7 +19,11 @@ if (-not $SkipBuild) {
   }
 }
 
-if (Test-Path $packageRoot) { Remove-Item -LiteralPath $packageRoot -Recurse -Force }
+$resolvedPackageRoot = [IO.Path]::GetFullPath($packageRoot)
+if ($resolvedPackageRoot -ne [IO.Path]::GetFullPath((Join-Path $projectRoot "deploy\monsterasp\package"))) {
+  throw "La carpeta del paquete no corresponde al proyecto."
+}
+if (Test-Path $packageRoot) { Remove-Item -LiteralPath $resolvedPackageRoot -Recurse -Force }
 New-Item -ItemType Directory -Path $wwwroot | Out-Null
 
 $staticOutput = Join-Path $projectRoot "dist\monsterasp"
@@ -39,6 +43,10 @@ New-Item -ItemType Directory -Path $backendTarget | Out-Null
 foreach ($folder in @("config", "public", "src")) {
   Copy-Item -LiteralPath (Join-Path $projectRoot "backend\$folder") -Destination $backendTarget -Recurse -Force
 }
+$databaseEnv = Join-Path $backendTarget "config\database.env"
+if (Test-Path -LiteralPath $databaseEnv) {
+  Remove-Item -LiteralPath $databaseEnv -Force
+}
 $vendor = Join-Path $projectRoot "backend\vendor"
 if (Test-Path (Join-Path $vendor "autoload.php")) {
   Copy-Item -LiteralPath $vendor -Destination $backendTarget -Recurse -Force
@@ -54,6 +62,8 @@ Copy-Item -LiteralPath (Join-Path $projectRoot "backend\database\2026-07-22-gues
 Copy-Item -LiteralPath (Join-Path $projectRoot "backend\database\2026-07-27-granular-permissions.sql") -Destination (Join-Path $databaseTarget "03-permisos-granulares.sql")
 Copy-Item -LiteralPath (Join-Path $projectRoot "backend\database\2026-11-06-event-registration.sql") -Destination (Join-Path $databaseTarget "04-inscripcion-publica.sql")
 Copy-Item -LiteralPath (Join-Path $projectRoot "backend\database\2026-12-02-registration-neighborhood.sql") -Destination (Join-Path $databaseTarget "05-sector-inscripcion.sql")
+Copy-Item -LiteralPath (Join-Path $projectRoot "backend\database\2026-12-08-mail-center.sql") -Destination (Join-Path $databaseTarget "06-centro-correo.sql")
+Copy-Item -LiteralPath (Join-Path $projectRoot "backend\database\2026-12-08-party-access.sql") -Destination (Join-Path $databaseTarget "07-control-fiestas.sql")
 
 if (Test-Path $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
 Add-Type -AssemblyName System.IO.Compression

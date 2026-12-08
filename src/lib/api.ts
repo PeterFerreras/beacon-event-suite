@@ -196,10 +196,14 @@ const API_URL = (import.meta.env.VITE_API_URL ?? "/api").replace(/\/$/, "");
 
 const API_TIMEOUT_MS = 12_000;
 
-async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+export type MailSettings = { smtp_host: string; smtp_port: number; smtp_username: string; smtp_encryption: "ssl" | "starttls"; from_address: string; from_name: string; public_base_url: string; has_password: boolean };
+export type MailMessage = { id: string; nombre: string; correo: string; evento: string; enviado: string | null; creado: string; intentos: number; ultimoError: string | null };
+export type MailLog = { id: number; destinatario: string; estado: string; error: string | null; creado: string; terminado: string | null };
+
+async function api<T>(path: string, options: RequestInit = {}, timeoutMs = API_TIMEOUT_MS): Promise<T> {
   const token = typeof window === "undefined" ? "" : window.localStorage.getItem("cf-auth-token");
   const controller = new AbortController();
-  const timeout = globalThis.setTimeout(() => controller.abort(), API_TIMEOUT_MS);
+  const timeout = globalThis.setTimeout(() => controller.abort(), timeoutMs);
   const abortFromCaller = () => controller.abort();
   options.signal?.addEventListener("abort", abortFromCaller, { once: true });
 
@@ -306,6 +310,21 @@ export const storedPadronPhotoUrl = (cedula: string) => {
 };
 
 export const apiClient = {
+  partySessions: () => api<{ id: string; event_name: string; name: string; session_date: string; starts_at: string; ends_at: string }[]>("/party-access"),
+  configureParties: (fiestas: { sesionId: string; invitados: { nombre: string; cedula: string }[] }[]) =>
+    api<{ importados: number }>("/party-access", { method: "POST", body: JSON.stringify({ fiestas }) }, 180_000),
+  admitPartyGuest: (session: string, payload: { cedula: string; puesto: string; motivo?: string }) =>
+    api<{ nombre: string; entrada: string }>(
+      `/party-access/${encodeURIComponent(session)}/admitir`, { method: "POST", body: JSON.stringify(payload) },
+    ),
+  mailSettings: () => api<MailSettings>("/mail/settings"),
+  saveMailSettings: (payload: MailSettings & { password: string }) => api<MailSettings>("/mail/settings", { method: "PATCH", body: JSON.stringify(payload) }),
+  mailEvents: () => api<{ id: string; nombre: string }[]>("/mail/events"),
+  mailMessages: (query: URLSearchParams) => api<{ items: MailMessage[]; total: number; pagina: number }>(`/mail/messages?${query}`),
+  mailLogs: (id: string) => api<MailLog[]>(`/mail/messages/${encodeURIComponent(id)}/logs`),
+  mailHistory: () => api<MailLog[]>("/mail/logs"),
+  retryMail: (id: string, reenviar = false) => api<{ correoConfirmacion: string }>(`/mail/messages/${encodeURIComponent(id)}/retry`, { method: "POST", body: JSON.stringify({ reenviar }) }, 60_000),
+  testMail: (correo: string) => api<{ ok: boolean }>("/mail/test", { method: "POST", body: JSON.stringify({ correo }) }, 60_000),
   login: (payload: { correo: string; password: string }) =>
     api<{ token: string; user: AuthUser }>("/auth/login", {
       method: "POST",
@@ -346,7 +365,11 @@ export const apiClient = {
         method: "POST",
         body: JSON.stringify({ ...payload, claveSolicitud }),
       },
+      60_000,
     ),
+  retryPassEmail: (code: string) => api<{ correoConfirmacion: string }>(
+    `/public/passes/${encodeURIComponent(code)}/email`, { method: "POST", body: "{}" }, 60_000,
+  ),
   updateRegistration: (id: string, payload: Omit<RegistrationOptions, "cargos">) =>
     api<EventItem>(`/events/${id}/registration`, {
       method: "PATCH",
@@ -390,7 +413,7 @@ export const apiClient = {
   updateSettings: (payload: Record<string, string>) =>
     api<Record<string, string>>("/settings", { method: "PATCH", body: JSON.stringify(payload) }),
   users: () => api<AdminUser[]>("/users"),
-  createUser: (payload: { nombre: string; correo: string; rol: UserRole; password?: string }) =>
+  createUser: (payload: { nombre: string; correo: string; rol: UserRole; password?: string; eventoId?: string; accesoTodosEventos?: boolean }) =>
     api<AdminUser>("/users", { method: "POST", body: JSON.stringify(payload) }),
   updateUser: (
     id: string,

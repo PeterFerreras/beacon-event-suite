@@ -23,6 +23,7 @@ import { Route as AppInvitadosRouteImport } from './routes/_app.invitados'
 import { Route as AppEventosRouteImport } from './routes/_app.eventos'
 import { Route as AppEtiquetasRouteImport } from './routes/_app.etiquetas'
 import { Route as AppDashboardRouteImport } from './routes/_app.dashboard'
+import { Route as AppCorreoRouteImport } from './routes/_app.correo'
 import { Route as AppConfiguracionRouteImport } from './routes/_app.configuracion'
 import { Route as AppAsistenciaRouteImport } from './routes/_app.asistencia'
 import { Route as AppEventosEventIdRouteImport } from './routes/_app.eventos.$eventId'
@@ -96,6 +97,11 @@ const AppDashboardRoute = AppDashboardRouteImport.update({
   path: '/dashboard',
   getParentRoute: () => AppRoute,
 } as any)
+const AppCorreoRoute = AppCorreoRouteImport.update({
+  id: '/correo',
+  path: '/correo',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppConfiguracionRoute = AppConfiguracionRouteImport.update({
   id: '/configuracion',
   path: '/configuracion',
@@ -117,6 +123,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/asistencia': typeof AppAsistenciaRoute
   '/configuracion': typeof AppConfiguracionRoute
+  '/correo': typeof AppCorreoRoute
   '/dashboard': typeof AppDashboardRoute
   '/etiquetas': typeof AppEtiquetasRoute
   '/eventos': typeof AppEventosRouteWithChildren
@@ -135,6 +142,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/asistencia': typeof AppAsistenciaRoute
   '/configuracion': typeof AppConfiguracionRoute
+  '/correo': typeof AppCorreoRoute
   '/dashboard': typeof AppDashboardRoute
   '/etiquetas': typeof AppEtiquetasRoute
   '/eventos': typeof AppEventosRouteWithChildren
@@ -155,6 +163,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/_app/asistencia': typeof AppAsistenciaRoute
   '/_app/configuracion': typeof AppConfiguracionRoute
+  '/_app/correo': typeof AppCorreoRoute
   '/_app/dashboard': typeof AppDashboardRoute
   '/_app/etiquetas': typeof AppEtiquetasRoute
   '/_app/eventos': typeof AppEventosRouteWithChildren
@@ -175,6 +184,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/asistencia'
     | '/configuracion'
+    | '/correo'
     | '/dashboard'
     | '/etiquetas'
     | '/eventos'
@@ -193,6 +203,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/asistencia'
     | '/configuracion'
+    | '/correo'
     | '/dashboard'
     | '/etiquetas'
     | '/eventos'
@@ -212,6 +223,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/_app/asistencia'
     | '/_app/configuracion'
+    | '/_app/correo'
     | '/_app/dashboard'
     | '/_app/etiquetas'
     | '/_app/eventos'
@@ -335,6 +347,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppDashboardRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/correo': {
+      id: '/_app/correo'
+      path: '/correo'
+      fullPath: '/correo'
+      preLoaderRoute: typeof AppCorreoRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/configuracion': {
       id: '/_app/configuracion'
       path: '/configuracion'
@@ -374,6 +393,7 @@ const AppEventosRouteWithChildren = AppEventosRoute._addFileChildren(
 interface AppRouteChildren {
   AppAsistenciaRoute: typeof AppAsistenciaRoute
   AppConfiguracionRoute: typeof AppConfiguracionRoute
+  AppCorreoRoute: typeof AppCorreoRoute
   AppDashboardRoute: typeof AppDashboardRoute
   AppEtiquetasRoute: typeof AppEtiquetasRoute
   AppEventosRoute: typeof AppEventosRouteWithChildren
@@ -387,6 +407,7 @@ interface AppRouteChildren {
 const AppRouteChildren: AppRouteChildren = {
   AppAsistenciaRoute: AppAsistenciaRoute,
   AppConfiguracionRoute: AppConfiguracionRoute,
+  AppCorreoRoute: AppCorreoRoute,
   AppDashboardRoute: AppDashboardRoute,
   AppEtiquetasRoute: AppEtiquetasRoute,
   AppEventosRoute: AppEventosRouteWithChildren,

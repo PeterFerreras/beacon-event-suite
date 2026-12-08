@@ -18,7 +18,10 @@ dist-ssr
 *.local
 backend/.env
 backend/vendor/
+backend/private/
 backend/config/database.env
+*.publishSettings
+deploy/monsterasp/tools/
 deploy/monsterasp/package/
 deploy/monsterasp/*.zip
 deploy/monsterasp/edge-*-profile/

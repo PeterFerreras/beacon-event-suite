@@ -14,6 +14,10 @@ return [
         'from_address' => envv('MAIL_FROM_ADDRESS', 'sistema@asde.gov.do'),
         'from_name' => envv('MAIL_FROM_NAME', 'Alcaldía de Santo Domingo Este'),
         'smtp_password' => envv('MAIL_SMTP_PASSWORD'),
+        'smtp_host' => envv('MAIL_SMTP_HOST', 'smtp.office365.com'),
+        'smtp_port' => (int) envv('MAIL_SMTP_PORT', '587'),
+        'smtp_username' => envv('MAIL_SMTP_USERNAME', envv('MAIL_FROM_ADDRESS')),
+        'smtp_encryption' => envv('MAIL_SMTP_ENCRYPTION', 'starttls'),
         'public_base_url' => envv('MAIL_PUBLIC_BASE_URL'),
     ],
 ];

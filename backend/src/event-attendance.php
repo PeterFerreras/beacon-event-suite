@@ -75,6 +75,9 @@ function check_guest(Database $db, string $guestId, bool $in): void {
     try {
         $guest = $db->one('SELECT g.*,e.starts_on,e.ends_on,e.status FROM guests g JOIN events e ON e.id=g.event_id WHERE g.id=? FOR UPDATE', [$guestId]);
         if (!$guest) { Response::error('Invitado no encontrado', 404); return; }
+        if ($in && party_event_reserved($db,$guest['event_id'])) {
+            Response::error('Usa el control de fiestas para autorizar la entrada.',409); return;
+        }
         if ($guest['status'] === 'finalizado') { Response::error('El evento está finalizado.', 409); return; }
         $session = $sessionId ? $db->one('SELECT session_date FROM event_sessions WHERE id=? AND event_id=?', [$sessionId,$guest['event_id']]) : null;
         if ($sessionId && !$session) { Response::error('Sesión no encontrada en este evento.', 404); return; }

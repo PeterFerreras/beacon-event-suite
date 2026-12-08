@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { EventForm, type NewEventInput } from "@/components/events/EventForm";
+import { RegistrationLinkActions } from "@/components/events/RegistrationLinkActions";
 import { apiClient, type EventItem, type EventStatus } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
@@ -216,6 +217,9 @@ function EventCard({ event, onDetail }: { event: EventItem; onDetail: () => void
               Gestionar
             </Link>
           </Button>
+        </div>
+        <div className="flex flex-wrap gap-2 empty:hidden">
+          <RegistrationLinkActions event={event} />
         </div>
       </div>
     </Card>

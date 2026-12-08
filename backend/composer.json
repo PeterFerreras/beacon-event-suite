@@ -1,13 +1,13 @@
 {
   "require": {
-    "php": ">=8.3",
+    "php": ">=8.2",
     "ext-curl": "*",
     "ext-gd": "*",
-    "endroid/qr-code": "^6.0"
+    "endroid/qr-code": "^5.1"
   },
   "config": {
     "platform": {
-      "php": "8.3.0"
+      "php": "8.2.0"
     }
   }
 }

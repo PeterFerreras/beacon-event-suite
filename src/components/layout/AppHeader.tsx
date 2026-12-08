@@ -5,6 +5,7 @@ import {
   LayoutDashboard,
   LogOut,
   Moon,
+  Mail,
   Search,
   Sun,
   Tag,
@@ -23,9 +24,11 @@ const nav = [
   { title: "Visitantes", url: "/visitantes", icon: Users, module: "visitantes" },
   { title: "Eventos", url: "/eventos", icon: CalendarDays, module: "eventos" },
   { title: "Invitados", url: "/invitados", icon: UserCheck, module: "invitados" },
+  { title: "Asistencia", url: "/asistencia", icon: UserCheck, module: "asistencia" },
   { title: "Etiquetas", url: "/etiquetas", icon: Tag, module: "etiquetas" },
   { title: "Usuarios", url: "/usuarios", icon: UserCheck, module: "usuarios" },
   { title: "Reportes", url: "/reportes", icon: FileBarChart, module: "reportes" },
+  { title: "Correo", url: "/correo", icon: Mail, module: "correo" },
 ] as const;
 
 export function AppHeader() {
