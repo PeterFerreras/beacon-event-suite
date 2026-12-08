@@ -39,6 +39,12 @@ New-Item -ItemType Directory -Path $backendTarget | Out-Null
 foreach ($folder in @("config", "public", "src")) {
   Copy-Item -LiteralPath (Join-Path $projectRoot "backend\$folder") -Destination $backendTarget -Recurse -Force
 }
+$vendor = Join-Path $projectRoot "backend\vendor"
+if (Test-Path (Join-Path $vendor "autoload.php")) {
+  Copy-Item -LiteralPath $vendor -Destination $backendTarget -Recurse -Force
+} else {
+  Write-Warning "El ZIP no incluye las dependencias del correo de inscripcion. Ejecuta composer install --working-dir=backend --no-dev antes de empaquetar para habilitar el QR adjunto."
+}
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "backend.env.example") -Destination (Join-Path $backendTarget ".env.example")
 $databaseTarget = Join-Path $backendTarget "database"
 New-Item -ItemType Directory -Path $databaseTarget | Out-Null

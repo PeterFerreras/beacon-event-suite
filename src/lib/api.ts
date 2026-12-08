@@ -75,6 +75,7 @@ export type EventItem = {
 };
 export type GuestConfirmation = "aceptado" | "tentativo" | "rechazado" | "pendiente";
 export type Guest = {
+  esPrensa?: boolean;
   id: string;
   eventoId: string;
   nombre: string;
@@ -92,6 +93,16 @@ export type Guest = {
   salida?: string | null;
   esVisitante?: boolean;
 };
+export type PressRegistrationForm = {
+  nombre: string;
+  apellido: string;
+  cedula: string;
+  medio: string;
+  cargo: string;
+  telefono: string;
+  correo: string;
+};
+
 export type GuestImportRow = {
   nombre: string;
   cedula: string;
@@ -317,8 +328,19 @@ export const apiClient = {
     ),
   registration: (id: string) =>
     api<PublicEvent>(`/public/events/${encodeURIComponent(id)}/registration`),
+  guestsWithPress: (eventId: string, day: string) =>
+    api<Guest[]>(
+      `/events/${encodeURIComponent(eventId)}/guests?${new URLSearchParams({ dia: day, prensa: "1" })}`,
+    ),
+  pressRegistration: (id: string) =>
+    api<{ nombre: string }>(`/public/events/${encodeURIComponent(id)}/press-registration`),
+  registerPress: (id: string, payload: PressRegistrationForm) =>
+    api<{ registrado: boolean }>(`/public/events/${encodeURIComponent(id)}/press-registration`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   register: (id: string, payload: RegistrationForm, claveSolicitud: string) =>
-    api<{ codigo: string }>(
+    api<{ codigo: string; correoConfirmacion?: "enviado" | "pendiente" | "sin_correo" }>(
       `/public/events/${encodeURIComponent(id)}/registration`,
       {
         method: "POST",

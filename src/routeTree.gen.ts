@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as PrensaEventIdRouteImport } from './routes/prensa.$eventId'
 import { Route as PaseCodeRouteImport } from './routes/pase.$code'
 import { Route as InscripcionEventIdRouteImport } from './routes/inscripcion.$eventId'
 import { Route as AppVisitantesRouteImport } from './routes/_app.visitantes'
@@ -38,6 +39,11 @@ const AppRoute = AppRouteImport.update({
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PrensaEventIdRoute = PrensaEventIdRouteImport.update({
+  id: '/prensa/$eventId',
+  path: '/prensa/$eventId',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PaseCodeRoute = PaseCodeRouteImport.update({
@@ -121,6 +127,7 @@ export interface FileRoutesByFullPath {
   '/visitantes': typeof AppVisitantesRoute
   '/inscripcion/$eventId': typeof InscripcionEventIdRoute
   '/pase/$code': typeof PaseCodeRoute
+  '/prensa/$eventId': typeof PrensaEventIdRoute
   '/eventos/$eventId': typeof AppEventosEventIdRoute
 }
 export interface FileRoutesByTo {
@@ -138,6 +145,7 @@ export interface FileRoutesByTo {
   '/visitantes': typeof AppVisitantesRoute
   '/inscripcion/$eventId': typeof InscripcionEventIdRoute
   '/pase/$code': typeof PaseCodeRoute
+  '/prensa/$eventId': typeof PrensaEventIdRoute
   '/eventos/$eventId': typeof AppEventosEventIdRoute
 }
 export interface FileRoutesById {
@@ -157,6 +165,7 @@ export interface FileRoutesById {
   '/_app/visitantes': typeof AppVisitantesRoute
   '/inscripcion/$eventId': typeof InscripcionEventIdRoute
   '/pase/$code': typeof PaseCodeRoute
+  '/prensa/$eventId': typeof PrensaEventIdRoute
   '/_app/eventos/$eventId': typeof AppEventosEventIdRoute
 }
 export interface FileRouteTypes {
@@ -176,6 +185,7 @@ export interface FileRouteTypes {
     | '/visitantes'
     | '/inscripcion/$eventId'
     | '/pase/$code'
+    | '/prensa/$eventId'
     | '/eventos/$eventId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -193,6 +203,7 @@ export interface FileRouteTypes {
     | '/visitantes'
     | '/inscripcion/$eventId'
     | '/pase/$code'
+    | '/prensa/$eventId'
     | '/eventos/$eventId'
   id:
     | '__root__'
@@ -211,6 +222,7 @@ export interface FileRouteTypes {
     | '/_app/visitantes'
     | '/inscripcion/$eventId'
     | '/pase/$code'
+    | '/prensa/$eventId'
     | '/_app/eventos/$eventId'
   fileRoutesById: FileRoutesById
 }
@@ -220,6 +232,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   InscripcionEventIdRoute: typeof InscripcionEventIdRoute
   PaseCodeRoute: typeof PaseCodeRoute
+  PrensaEventIdRoute: typeof PrensaEventIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -243,6 +256,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/prensa/$eventId': {
+      id: '/prensa/$eventId'
+      path: '/prensa/$eventId'
+      fullPath: '/prensa/$eventId'
+      preLoaderRoute: typeof PrensaEventIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/pase/$code': {
@@ -385,6 +405,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   InscripcionEventIdRoute: InscripcionEventIdRoute,
   PaseCodeRoute: PaseCodeRoute,
+  PrensaEventIdRoute: PrensaEventIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

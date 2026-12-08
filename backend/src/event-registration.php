@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/dominican-locations.php';
+require_once __DIR__.'/registration-confirmation.php';
 
 function registration_options(mixed $input): ?array {
     if (!is_array($input)) return null;
@@ -73,7 +74,7 @@ function registered_document(Database $db, string $eventId, string $document): ?
         [$eventId, $document, $document]);
 }
 
-function public_registration(Database $db, string $eventId, bool $submit): void {
+function public_registration(Database $db, string $eventId, bool $submit, array $mail): void {
     header('Cache-Control: no-store');
     $readEvent = fn(string $lock = '') => $db->one('SELECT * FROM events WHERE id=?'.$lock, [$eventId]);
     $event = $readEvent();
@@ -123,9 +124,11 @@ function public_registration(Database $db, string $eventId, bool $submit): void 
         }
         $existing = registered_document($db, $eventId, $document);
         if ($existing) {
-            $pass = $db->one('SELECT pass_code,registration_request_hash,invitation_sent_at FROM guests WHERE id=?', [$existing['id']]);
+            $pass = $db->one('SELECT pass_code,registration_request_hash FROM guests WHERE id=?', [$existing['id']]);
             if ($pass && $pass['pass_code'] && hash_equals($pass['registration_request_hash'] ?? '', $requestHash)) {
-                Response::json(['codigo'=>$pass['pass_code']]);
+                $db->pdo()->commit();
+                $mailStatus = send_registration_confirmation($db, $mail, $event, $options, $existing['id']);
+                Response::json(['codigo'=>$pass['pass_code'], 'correoConfirmacion'=>$mailStatus]);
                 return;
             }
             Response::error('Ya existe un registro para este documento. Contacta con la organización para recuperar tu pase.', 409);
@@ -145,14 +148,16 @@ function public_registration(Database $db, string $eventId, bool $submit): void 
             Response::error('El evento todavía no admite inscripciones.', 409);
             return;
         }
+        $guestId = new_id('g_');
         $db->execute("INSERT INTO guests (id,event_id,guest_type_id,name,document_id,position,institution,email,phone,province,sector,neighborhood,pass_code,registration_request_hash,confirmation)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'aceptado')",
-            [new_id('g_'),$eventId,$type['id'],$data['nombre'],$document,$data['cargo'],$data['institucion'],$email === '' ? null : $email,$data['telefono'],$data['provincia'],$data['municipio'],$data['sector'],$code,$requestHash]);
+            [$guestId,$eventId,$type['id'],$data['nombre'],$document,$data['cargo'],$data['institucion'],$email === '' ? null : $email,$data['telefono'],$data['provincia'],$data['municipio'],$data['sector'],$code,$requestHash]);
         $db->pdo()->commit();
     } finally {
         if ($db->pdo()->inTransaction()) $db->pdo()->rollBack();
     }
-    Response::json(['codigo'=>$code], 201);
+    $mailStatus = $email === '' ? 'sin_correo' : send_registration_confirmation($db, $mail, $event, $options, $guestId);
+    Response::json(['codigo'=>$code, 'correoConfirmacion'=>$mailStatus], 201);
 }
 
 function public_pass(Database $db, string $code): void {

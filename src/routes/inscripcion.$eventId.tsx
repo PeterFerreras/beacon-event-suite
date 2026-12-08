@@ -214,14 +214,23 @@ function Registration({ eventId }: { eventId: string }) {
   });
   const submit = useMutation({
     mutationFn: (form: RegistrationForm) => apiClient.register(eventId, form, requestKey.current),
-    onSuccess: () => {
+    onSuccess: clearRequestKey,
+  });
+  const retryEmail = useMutation({
+    mutationFn: (form: RegistrationForm) => apiClient.register(eventId, form, requestKey.current),
+    onSuccess: clearRequestKey,
+  });
+  const mailStatus = retryEmail.data?.correoConfirmacion ?? submit.data?.correoConfirmacion;
+
+  function clearRequestKey(result: { correoConfirmacion?: string }) {
+    if (result.correoConfirmacion !== "pendiente") {
       try {
         sessionStorage.removeItem(storageKey);
       } catch {
         // The in-memory key still covers retries while the form stays open.
       }
-    },
-  });
+    }
+  }
 
   useEffect(() => {
     if (submit.data) successHeadingRef.current?.focus();
@@ -267,6 +276,27 @@ function Registration({ eventId }: { eventId: string }) {
             <p className="mt-1 text-sm text-slate-600">
               Guarda tu QR para presentarlo al llegar al evento.
             </p>
+            {mailStatus === "enviado" && (
+              <p className="mt-1 text-sm text-slate-600">Enviamos el pase a tu correo.</p>
+            )}
+            {mailStatus === "pendiente" && (
+              <div className="mt-2 space-y-2">
+                <p aria-live="polite" className="text-sm text-slate-600">
+                  {retryEmail.isPending
+                    ? "Enviando la confirmación…"
+                    : "La confirmación por correo está pendiente."}
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={retryEmail.isPending || !submit.variables}
+                  onClick={() => submit.variables && retryEmail.mutate(submit.variables)}
+                >
+                  Reintentar envío
+                </Button>
+              </div>
+            )}
           </div>
           <PublicEventPass code={submit.data.codigo} />
           <Button asChild variant="outline" className="w-full border-[#1f6ac6] text-[#092b75]">

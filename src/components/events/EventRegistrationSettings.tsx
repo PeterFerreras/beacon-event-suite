@@ -17,6 +17,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { apiClient, type EventItem } from "@/lib/api";
+import { confirmationEmail } from "@/lib/confirmation-email";
 import {
   legacyRegistrationPoster,
   maxRegistrationImages,
@@ -50,6 +51,7 @@ function SettingsForm({ event, close }: { event: EventItem; close: () => void })
   const [label, setLabel] = useState(event.registro?.etiqueta ?? "Iglesia");
   const [logo, setLogo] = useState(event.registro?.logo ?? "");
   const [previewIndex, setPreviewIndex] = useState(0);
+  const [emailImageSelection, setEmailImageSelection] = useState<number | null>(null);
   const [images, setImages] = useState(
     event.registro?.imagenes ?? (event.registro ? [legacyRegistrationPoster] : []),
   );
@@ -72,6 +74,28 @@ function SettingsForm({ event, close }: { event: EventItem; close: () => void })
   const palette = suggestion?.images === images ? suggestion.colors : null;
   const previewImage = images[Math.min(previewIndex, images.length - 1)];
   const url = new URL(`/inscripcion/${event.id}`, window.location.origin).href;
+  const email =
+    emailImageSelection === null
+      ? null
+      : confirmationEmail({
+          eventName: event.nombre,
+          guestName: "[Nombre del invitado]",
+          date:
+            event.fechaInicio === event.fechaFin
+              ? event.fechaInicio
+              : `${event.fechaInicio} – ${event.fechaFin}`,
+          time: event.sesiones.length === 1 ? event.sesiones[0].inicio : undefined,
+          venue: event.lugar,
+          colors,
+          institutionLogos: showInstitutionLogos
+            ? [
+                { src: new URL("/logo-asde.png", url).href, alt: "Alcaldía de Santo Domingo Este" },
+                { src: new URL("/logo-cf.png", url).href, alt: "Costa del Faro" },
+              ]
+            : [],
+          images: images.map((image) => new URL(image, url).href),
+          imageIndex: Math.floor(emailImageSelection * images.length),
+        });
   const save = useMutation({
     mutationFn: (options: Parameters<typeof apiClient.updateRegistration>[1]) =>
       apiClient.updateRegistration(event.id, options),
@@ -338,62 +362,97 @@ function SettingsForm({ event, close }: { event: EventItem; close: () => void })
         </form>
         <section
           className="order-first min-w-0 space-y-2 lg:sticky lg:top-0 lg:order-none"
-          aria-label="Vista previa del formulario"
+          aria-label="Vista previa de la inscripción y el correo"
         >
           <h3 className="text-sm font-semibold">Vista previa</h3>
-          <div style={registrationTheme(colors)} className="rounded-xl p-3">
-            <div
-              className={`overflow-hidden rounded-lg border-t-4 border-[var(--registration-primary)] ${previewImage ? "grid grid-cols-[2fr_3fr]" : ""}`}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant={email ? "outline" : "default"}
+              aria-pressed={!email}
+              onClick={() => setEmailImageSelection(null)}
             >
-              {previewImage && (
-                <div className="bg-[var(--registration-poster)] p-2 text-center text-[color:var(--registration-poster-text)] sm:p-3">
-                  <img
-                    src={previewImage}
-                    alt="Afiche en la vista previa"
-                    className="mx-auto max-h-52 w-full rounded object-contain"
-                  />
-                  <p className="mt-2 text-xs underline">Abrir afiche completo</p>
-                </div>
-              )}
-              <div className="min-w-0">
-                <div className="space-y-2 bg-[var(--registration-header)] p-3 text-[color:var(--registration-header-text)]">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    {showInstitutionLogos && <InstitutionLogos className="h-7 w-20" />}
-                    {/^https:\/\//i.test(logo) && (
-                      <img
-                        src={logo}
-                        alt="Logo del evento"
-                        referrerPolicy="no-referrer"
-                        className="h-7 max-w-16 object-contain"
-                      />
+              Formulario
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={email ? "default" : "outline"}
+              aria-pressed={!!email}
+              onClick={() => setEmailImageSelection(Math.random())}
+            >
+              Correo de confirmación
+            </Button>
+          </div>
+          {email ? (
+            <div className="space-y-2">
+              <p className="break-words text-sm">
+                <strong>Asunto</strong> · {email.subject}
+              </p>
+              <iframe
+                title="Plantilla del correo de confirmación"
+                srcDoc={email.html}
+                sandbox=""
+                className="h-[32rem] w-full rounded-lg border"
+              />
+              <p className="text-xs text-muted-foreground">Adjunto · pase.png</p>
+            </div>
+          ) : (
+            <div style={registrationTheme(colors)} className="rounded-xl p-3">
+              <div
+                className={`overflow-hidden rounded-lg border-t-4 border-[var(--registration-primary)] ${previewImage ? "grid grid-cols-[2fr_3fr]" : ""}`}
+              >
+                {previewImage && (
+                  <div className="bg-[var(--registration-poster)] p-2 text-center text-[color:var(--registration-poster-text)] sm:p-3">
+                    <img
+                      src={previewImage}
+                      alt="Afiche en la vista previa"
+                      className="mx-auto max-h-52 w-full rounded object-contain"
+                    />
+                    <p className="mt-2 text-xs underline">Abrir afiche completo</p>
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="space-y-2 bg-[var(--registration-header)] p-3 text-[color:var(--registration-header-text)]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      {showInstitutionLogos && <InstitutionLogos className="h-7 w-20" />}
+                      {/^https:\/\//i.test(logo) && (
+                        <img
+                          src={logo}
+                          alt="Logo del evento"
+                          referrerPolicy="no-referrer"
+                          className="h-7 max-w-16 object-contain"
+                        />
+                      )}
+                    </div>
+                    <p className="border-l-2 border-[var(--registration-primary)] pl-2 text-sm font-bold [overflow-wrap:anywhere]">
+                      {event.nombre}
+                    </p>
+                    {event.descripcion && (
+                      <p className="line-clamp-3 text-xs [overflow-wrap:anywhere]">
+                        {event.descripcion}
+                      </p>
                     )}
                   </div>
-                  <p className="border-l-2 border-[var(--registration-primary)] pl-2 text-sm font-bold [overflow-wrap:anywhere]">
-                    {event.nombre}
-                  </p>
-                  {event.descripcion && (
-                    <p className="line-clamp-3 text-xs [overflow-wrap:anywhere]">
-                      {event.descripcion}
-                    </p>
-                  )}
-                </div>
-                <div className="space-y-2 bg-[var(--registration-fields)] p-3 text-[color:var(--registration-fields-text)]">
-                  <p className="text-xs font-bold">Datos personales</p>
-                  {["Cédula o documento", "Nombre completo", label.trim() || "Iglesia"].map(
-                    (field, index) => (
-                      <div key={index} className="space-y-1">
-                        <p className="text-xs [overflow-wrap:anywhere]">{field} *</p>
-                        <div className="h-6 rounded border border-slate-300 bg-white" />
-                      </div>
-                    ),
-                  )}
-                  <div className="rounded bg-[var(--registration-primary)] px-2 py-1.5 text-center text-xs font-semibold text-[color:var(--registration-button-text)]">
-                    Confirmar registro
+                  <div className="space-y-2 bg-[var(--registration-fields)] p-3 text-[color:var(--registration-fields-text)]">
+                    <p className="text-xs font-bold">Datos personales</p>
+                    {["Cédula o documento", "Nombre completo", label.trim() || "Iglesia"].map(
+                      (field, index) => (
+                        <div key={index} className="space-y-1">
+                          <p className="text-xs [overflow-wrap:anywhere]">{field} *</p>
+                          <div className="h-6 rounded border border-slate-300 bg-white" />
+                        </div>
+                      ),
+                    )}
+                    <div className="rounded bg-[var(--registration-primary)] px-2 py-1.5 text-center text-xs font-semibold text-[color:var(--registration-button-text)]">
+                      Confirmar registro
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
-          </div>
+          )}
         </section>
       </div>
     </DialogContent>

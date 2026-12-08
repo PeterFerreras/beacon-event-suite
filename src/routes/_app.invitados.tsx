@@ -193,8 +193,8 @@ function Invitados() {
   const importEvent = events.find((e) => e.id === importEventId);
 
   const { data: guestList = [], isLoading } = useQuery({
-    queryKey: ["guests", evId, day],
-    queryFn: () => apiClient.guests(evId, day),
+    queryKey: ["guests", evId, day, "prensa"],
+    queryFn: () => apiClient.guestsWithPress(evId, day),
     enabled: !!evId,
   });
 
@@ -263,16 +263,18 @@ function Invitados() {
     onError: (error) => toast.error(error.message),
   });
 
-  const list = useMemo(
-    () =>
-      guestList.filter(
-        (g) =>
-          !q ||
-          g.nombre.toLowerCase().includes(q.toLowerCase()) ||
-          g.cedula.includes(q.replace(/\D/g, "")),
-      ),
-    [guestList, q],
-  );
+  const list = useMemo(() => {
+    const search = q.trim().toLowerCase();
+    if (!search) return guestList;
+    const document = search.replace(/[^a-z0-9]/g, "");
+    return guestList.filter(
+      (guest) =>
+        guest.nombre.toLowerCase().includes(search) ||
+        guest.institucion?.toLowerCase().includes(search) ||
+        guest.tipo.toLowerCase().includes(search) ||
+        (document && guest.cedula.toLowerCase().replace(/[^a-z0-9]/g, "").includes(document)),
+    );
+  }, [guestList, q]);
   const totalPages = Math.max(1, Math.ceil(list.length / GUESTS_PER_PAGE));
   const pagedList = useMemo(
     () => list.slice((page - 1) * GUESTS_PER_PAGE, page * GUESTS_PER_PAGE),
@@ -485,76 +487,84 @@ function Invitados() {
                     </Badge>
                   </TableCell>
                   <TableCell>
-                    <div className="flex items-center gap-1">
-                      <Badge className={confBadge[g.confirmacion]}>{g.confirmacion}</Badge>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="h-7 w-7"
-                        disabled={!can("guests.edit")}
-                        onClick={() =>
-                          updateConfirmation.mutate({ id: g.id, confirmacion: "aceptado" })
-                        }
-                      >
-                        <Check className="h-3 w-3" />
-                      </Button>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="h-7 w-7"
-                        disabled={!can("guests.edit")}
-                        onClick={() =>
-                          updateConfirmation.mutate({ id: g.id, confirmacion: "tentativo" })
-                        }
-                      >
-                        <Clock className="h-3 w-3" />
-                      </Button>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="h-7 w-7"
-                        disabled={!can("guests.edit")}
-                        onClick={() =>
-                          updateConfirmation.mutate({ id: g.id, confirmacion: "rechazado" })
-                        }
-                      >
-                        <X className="h-3 w-3" />
-                      </Button>
-                    </div>
+                    {g.esPrensa ? (
+                      <Badge className={confBadge.aceptado}>Registrado</Badge>
+                    ) : (
+                      <div className="flex items-center gap-1">
+                        <Badge className={confBadge[g.confirmacion]}>{g.confirmacion}</Badge>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-7 w-7"
+                          disabled={!can("guests.edit")}
+                          onClick={() =>
+                            updateConfirmation.mutate({ id: g.id, confirmacion: "aceptado" })
+                          }
+                        >
+                          <Check className="h-3 w-3" />
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-7 w-7"
+                          disabled={!can("guests.edit")}
+                          onClick={() =>
+                            updateConfirmation.mutate({ id: g.id, confirmacion: "tentativo" })
+                          }
+                        >
+                          <Clock className="h-3 w-3" />
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-7 w-7"
+                          disabled={!can("guests.edit")}
+                          onClick={() =>
+                            updateConfirmation.mutate({ id: g.id, confirmacion: "rechazado" })
+                          }
+                        >
+                          <X className="h-3 w-3" />
+                        </Button>
+                      </div>
+                    )}
                   </TableCell>
                   <TableCell className="text-sm">{g.llegada?.slice(11) ?? "-"}</TableCell>
                   <TableCell className="text-right">
-                    <div className="flex justify-end gap-1">
-                      <Button size="sm" variant="ghost" onClick={() => sendInvitation(g.id)}>
-                        <Mail className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={!can("attendance.manage") || ev?.estado === "finalizado" || !!g.llegada || checkIn.isPending}
-                        onClick={() => checkIn.mutate(g.id)}
-                      >
-                        <LogIn className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setBadge({
-                            id: g.id,
-                            cedula: g.cedula,
-                            nombre: g.nombre,
-                            cargo: g.cargo,
-                            institucion: g.institucion,
-                            evento: ev?.nombre,
-                            tipo: g.tipo,
-                          });
-                          setBadgeOpen(true);
-                        }}
-                      >
-                        <Printer className="h-4 w-4" />
-                      </Button>
-                    </div>
+                    {g.esPrensa ? (
+                      <span className="text-muted-foreground">—</span>
+                    ) : (
+                      <div className="flex justify-end gap-1">
+                        <Button size="sm" variant="ghost" onClick={() => sendInvitation(g.id)}>
+                          <Mail className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={!can("attendance.manage") || ev?.estado === "finalizado" || !!g.llegada || checkIn.isPending}
+                          onClick={() => checkIn.mutate(g.id)}
+                        >
+                          <LogIn className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            setBadge({
+                              id: g.id,
+                              cedula: g.cedula,
+                              nombre: g.nombre,
+                              cargo: g.cargo,
+                              institucion: g.institucion,
+                              evento: ev?.nombre,
+                              tipo: g.tipo,
+                            });
+                            setBadgeOpen(true);
+                          }}
+                        >
+                          <Printer className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    )}
                   </TableCell>
                 </TableRow>
               ))}

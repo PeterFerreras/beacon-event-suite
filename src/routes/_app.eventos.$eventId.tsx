@@ -106,8 +106,8 @@ function EventDetail() {
   const scannedPass =
     passScan?.guest.eventoId === eventId && passScan.day === day ? passScan.guest : null;
   const attendeesQuery = useQuery({
-    queryKey: ["guests", eventId, day],
-    queryFn: () => apiClient.guests(eventId, day),
+    queryKey: ["guests", eventId, day, "prensa"],
+    queryFn: () => apiClient.guestsWithPress(eventId, day),
     enabled: !!event,
   });
 
@@ -200,7 +200,7 @@ function EventDetail() {
       guests: attendees.filter((item) => item.tipo !== "Protocolo").length,
       visitors: attendees.filter((item) => item.tipo === "Protocolo").length,
       checkedIn: attendees.filter((item) => !!item.llegada).length,
-      pending: attendees.filter((item) => !item.llegada).length,
+      pending: attendees.filter((item) => !item.esPrensa && !item.llegada).length,
     }),
     [attendees],
   );
@@ -209,7 +209,7 @@ function EventDetail() {
     let list = attendees;
     if (tab === "guest") list = list.filter((item) => item.tipo !== "Protocolo");
     if (tab === "visitor") list = list.filter((item) => item.tipo === "Protocolo");
-    if (tab === "pending") list = list.filter((item) => !item.llegada);
+    if (tab === "pending") list = list.filter((item) => !item.esPrensa && !item.llegada);
 
     const q = query.trim().toLowerCase();
     if (q) {
@@ -218,6 +218,7 @@ function EventDetail() {
           item.nombre.toLowerCase().includes(q) ||
           item.cedula.includes(q) ||
           item.institucion.toLowerCase().includes(q) ||
+          item.tipo.toLowerCase().includes(q) ||
           item.correo.toLowerCase().includes(q),
       );
     }
@@ -329,11 +330,11 @@ function EventDetail() {
       }
     }
 
-    const attendee = attendees.find(
-      (item) =>
-        item.id.toLowerCase() === qrId.toLowerCase() ||
-        (!!qrCedula && item.cedula.replace(/\D/g, "") === qrCedula),
-    );
+    const matchesQr = (item: Guest) =>
+      item.id.toLowerCase() === qrId.toLowerCase() ||
+      (!!qrCedula && item.cedula.replace(/\D/g, "") === qrCedula);
+    const attendee =
+      attendees.find((item) => !item.esPrensa && matchesQr(item)) ?? attendees.find(matchesQr);
     if (finalized) throw new Error("El evento está finalizado.");
 
     if (!attendee) {
@@ -353,6 +354,7 @@ function EventDetail() {
       return true;
     }
 
+    if (attendee.esPrensa) throw new Error("Esta persona está acreditada como prensa.");
     if (!attendee.llegada) await checkIn.mutateAsync(attendee);
     else if (!attendee.salida) await checkOut.mutateAsync(attendee);
     else toast.info(`${attendee.nombre} ya tiene entrada y salida registradas.`);
@@ -422,45 +424,62 @@ function EventDetail() {
       <PageHeader
         title={event.nombre}
         subtitle="Gestiona la lista de invitados, visitantes y registro de llegada."
-        actions={
-          <>
-            {can("events.edit") && <EventRegistrationSettings key={event.id} event={event} />}
-            {can("attendance.manage") && (
-              <CedulaQrScanner
-                onScan={handleVisitorCedula}
-                onRawScan={handleEventQr}
-                buttonLabel="Escanear entrada / salida"
-              />
-            )}
-            <Button
-              onClick={() => setVisitorOpen(true)}
-              disabled={finalized || !can("guests.create")}
-            >
-              <UserPlus className="mr-2 h-4 w-4" /> Registrar visitante
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => setImportOpen(true)}
-              disabled={finalized || !can("guests.import")}
-            >
-              <Upload className="mr-2 h-4 w-4" /> Importar lista
-            </Button>
-            {finalized ? (
-              <Button variant="outline" disabled>
-                <Lock className="mr-2 h-4 w-4" /> Evento finalizado
-              </Button>
-            ) : (
-              <Button
-                variant="destructive"
-                onClick={() => setFinalizeOpen(true)}
-                disabled={!can("events.edit")}
-              >
-                <Lock className="mr-2 h-4 w-4" /> Finalizar evento
-              </Button>
-            )}
-          </>
-        }
       />
+
+      <div
+        role="group"
+        aria-label="Acciones del evento"
+        className="mb-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center max-sm:[&>button]:w-full max-sm:[&>a]:w-full"
+      >
+        <>
+          {can("attendance.manage") && (
+            <CedulaQrScanner
+              onScan={handleVisitorCedula}
+              onRawScan={handleEventQr}
+              buttonLabel="Escanear entrada / salida"
+            />
+          )}
+          <Button
+            onClick={() => setVisitorOpen(true)}
+            disabled={finalized || !can("guests.create")}
+          >
+            <UserPlus className="mr-2 h-4 w-4" /> Registrar visitante
+          </Button>
+          {can("events.edit") && <EventRegistrationSettings key={event.id} event={event} />}
+          {!finalized && (
+            <Button variant="outline" asChild>
+              <Link
+                to="/prensa/$eventId"
+                params={{ eventId: event.id }}
+                target="_blank"
+                rel="noopener"
+              >
+                Formulario de prensa
+              </Link>
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            onClick={() => setImportOpen(true)}
+            disabled={finalized || !can("guests.import")}
+          >
+            <Upload className="mr-2 h-4 w-4" /> Importar lista
+          </Button>
+          {finalized ? (
+            <Button variant="outline" disabled>
+              <Lock className="mr-2 h-4 w-4" /> Evento finalizado
+            </Button>
+          ) : (
+            <Button
+              variant="destructive"
+              onClick={() => setFinalizeOpen(true)}
+              disabled={!can("events.edit")}
+            >
+              <Lock className="mr-2 h-4 w-4" /> Finalizar evento
+            </Button>
+          )}
+        </>
+      </div>
 
       <Card className="mb-6 overflow-hidden border-t-2 border-t-primary p-5">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-muted-foreground">
@@ -597,7 +616,9 @@ function EventDetail() {
                         <button
                           type="button"
                           onClick={() => requestToggle(attendee)}
-                          disabled={finalized || !can("attendance.manage") || (hasEntry && hasExit)}
+                          disabled={
+                            attendee.esPrensa || finalized || !can("attendance.manage") || (hasEntry && hasExit)
+                          }
                           className={`grid h-8 w-8 place-items-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${btnClass}`}
                           aria-label={btnLabel}
                           title={btnLabel}
@@ -626,7 +647,9 @@ function EventDetail() {
                         </Badge>
                       </TableCell>
                       <TableCell>
-                        {attendee.llegada ? (
+                        {attendee.esPrensa ? (
+                          <Badge variant="outline">Acreditado</Badge>
+                        ) : attendee.llegada ? (
                           <span className="inline-flex items-center gap-1.5 text-success">
                             <CheckCircle2 className="h-4 w-4" /> {displayTime(attendee.llegada)}
                           </span>
@@ -649,6 +672,7 @@ function EventDetail() {
                             variant="ghost"
                             size="icon"
                             aria-label={`Etiqueta ${attendee.nombre}`}
+                            disabled={attendee.esPrensa}
                             onClick={() => {
                               setBadge({
                                 id: attendee.id,
@@ -668,7 +692,7 @@ function EventDetail() {
                             variant="ghost"
                             size="icon"
                             aria-label={`Eliminar ${attendee.nombre}`}
-                            disabled={finalized || !can("guests.delete")}
+                            disabled={attendee.esPrensa || finalized || !can("guests.delete")}
                             onClick={() => removeGuest.mutate(attendee.id)}
                           >
                             <Trash2 className="h-4 w-4 text-muted-foreground" />

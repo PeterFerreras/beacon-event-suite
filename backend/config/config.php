@@ -10,6 +10,12 @@ return [
     'debug' => filter_var(envv('APP_DEBUG', 'false'), FILTER_VALIDATE_BOOL),
     'cors_origin' => envv('CORS_ORIGIN', '*'),
     'database' => db_config(),
+    'mail' => [
+        'from_address' => envv('MAIL_FROM_ADDRESS', 'sistema@asde.gov.do'),
+        'from_name' => envv('MAIL_FROM_NAME', 'Alcaldía de Santo Domingo Este'),
+        'smtp_password' => envv('MAIL_SMTP_PASSWORD'),
+        'public_base_url' => envv('MAIL_PUBLIC_BASE_URL'),
+    ],
 ];
 
 function load_env(string $path, bool $override = false): void {

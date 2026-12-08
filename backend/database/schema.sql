@@ -1,5 +1,6 @@
 SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
+DROP TABLE IF EXISTS asistenciaPrensa;
 DROP TABLE IF EXISTS auth_sessions; DROP TABLE IF EXISTS user_event_access; DROP TABLE IF EXISTS user_event_scope; DROP TABLE IF EXISTS user_permissions; DROP TABLE IF EXISTS attendance_logs; DROP TABLE IF EXISTS companions; DROP TABLE IF EXISTS visits; DROP TABLE IF EXISTS visitors; DROP TABLE IF EXISTS guests; DROP TABLE IF EXISTS event_sessions; DROP TABLE IF EXISTS events; DROP TABLE IF EXISTS guest_types; DROP TABLE IF EXISTS users; DROP TABLE IF EXISTS settings;
 SET FOREIGN_KEY_CHECKS = 1;
 CREATE TABLE settings (setting_key VARCHAR(80) PRIMARY KEY, setting_value TEXT NOT NULL, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -16,3 +17,18 @@ CREATE TABLE attendance_logs (id VARCHAR(40) PRIMARY KEY, guest_id VARCHAR(40) N
 CREATE TABLE visitors (id VARCHAR(40) PRIMARY KEY, document_id VARCHAR(50) NOT NULL UNIQUE, name VARCHAR(180) NOT NULL, position VARCHAR(140) NULL, institution VARCHAR(180) NULL, phone VARCHAR(50) NULL, email VARCHAR(190) NULL, photo_url VARCHAR(255) NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, INDEX idx_visitors_name (name), INDEX idx_visitors_institution (institution)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE visits (id VARCHAR(40) PRIMARY KEY, visitor_id VARCHAR(40) NOT NULL, area VARCHAR(140) NOT NULL, reason VARCHAR(255) NOT NULL, entry_at DATETIME NOT NULL, exit_at DATETIME NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, CONSTRAINT fk_visits_visitor FOREIGN KEY (visitor_id) REFERENCES visitors(id) ON DELETE CASCADE, INDEX idx_visits_entry (entry_at), INDEX idx_visits_exit (exit_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE companions (id VARCHAR(40) PRIMARY KEY, visit_id VARCHAR(40) NOT NULL, name VARCHAR(180) NOT NULL, document_id VARCHAR(50) NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, CONSTRAINT fk_companions_visit FOREIGN KEY (visit_id) REFERENCES visits(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE asistenciaPrensa (
+    id VARCHAR(40) PRIMARY KEY,
+    event_id VARCHAR(40) NOT NULL,
+    first_name VARCHAR(90) NOT NULL,
+    last_name VARCHAR(90) NOT NULL,
+    document_id VARCHAR(50) NOT NULL,
+    media_name VARCHAR(180) NOT NULL,
+    press_role VARCHAR(20) NOT NULL,
+    phone VARCHAR(50) NOT NULL,
+    email VARCHAR(190) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_press_event_document (event_id, document_id),
+    CONSTRAINT fk_press_event FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

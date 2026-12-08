@@ -17,6 +17,7 @@ dist-ssr
 .nitro
 *.local
 backend/.env
+backend/vendor/
 backend/config/database.env
 deploy/monsterasp/package/
 deploy/monsterasp/*.zip

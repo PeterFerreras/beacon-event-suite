@@ -18,6 +18,7 @@ require __DIR__ . '/../src/Transformers.php';
 require __DIR__ . '/../src/padron.php';
 require __DIR__ . '/../src/auth.php';
 require __DIR__ . '/../src/event-registration.php';
+require __DIR__ . '/../src/press-registration.php';
 require __DIR__ . '/../src/event-attendance.php';
 if (empty($config['database']['configured'])) {
     Response::error('Falta configurar MySQL. Crea backend/.env o backend/config/database.env con los datos de MonsterASP.', 500);
@@ -42,14 +43,17 @@ catch (Throwable $e) {
     exit;
 }
 
-try { route($method, $path, $db); }
+try { route($method, $path, $db, $config['mail']); }
 catch (Throwable $e) { Response::error('Error interno del servidor', 500, ['detail'=>$config['debug'] ? $e->getMessage() : null]); }
 
-function route(string $method, string $path, Database $db): void { if (padron_route($method, $path)) return;
+function route(string $method, string $path, Database $db, array $mail): void { if (padron_route($method, $path)) return;
     if ($method === 'GET' && $path === '/api/db-health') { $db->one('SELECT 1 ok'); Response::json(['ok'=>true,'database'=>'connected']); return; }
     if ($method === 'POST' && $path === '/api/auth/login') { login($db); return; }
+    if (preg_match('#^/api/public/events/([A-Za-z0-9_-]+)/press-registration$#', $path, $m) && in_array($method, ['GET','POST'], true)) {
+        public_press_registration($db, $m[1], $method === 'POST'); return;
+    }
     if (preg_match('#^/api/public/events/([A-Za-z0-9_-]+)/registration$#', $path, $m) && in_array($method, ['GET','POST'], true)) {
-        public_registration($db, $m[1], $method === 'POST'); return;
+        public_registration($db, $m[1], $method === 'POST', $mail); return;
     }
     if ($method === 'GET' && preg_match('#^/api/public/passes/([a-f0-9]{32})$#', $path, $m)) { public_pass($db, $m[1]); return; }
     $user = auth_public_path($method, $path) ? null : require_auth($db);
@@ -115,11 +119,22 @@ function guests(Database $db,array $user,?string $eventId): void { $sql=guest_se
         $rows=guests_for_day($db,$rows,$eventId,$day);
     }
     $includeContact = has_permission($user,'guests.view') || has_permission($user,'attendance.manage');
-    Response::json(array_map(function ($row) use ($includeContact) {
+    $result = array_map(function ($row) use ($includeContact) {
         $guest = guest_row($row);
         if (!$includeContact) unset($guest['telefono'],$guest['provincia'],$guest['municipio'],$guest['sector']);
         return $guest;
-    }, $rows));
+    }, $rows);
+    if (($_GET['prensa'] ?? null) === '1' && has_permission($user, 'guests.view')) {
+        $pressSql = "SELECT g.*, CONCAT(g.first_name,' ',g.last_name) AS name, g.press_role AS position,
+            g.media_name AS institution, 'Prensa' AS type_name, 'aceptado' AS confirmation,
+            NULL AS arrival_at, NULL AS departure_at, 0 AS is_walk_in FROM asistenciaPrensa g";
+        if ($where) $pressSql .= ' WHERE '.implode(' AND ', $where);
+        foreach ($db->all($pressSql, $p) as $row) {
+            $result[] = guest_row($row) + ['esPrensa' => true];
+        }
+        usort($result, fn($a, $b) => strcasecmp($a['nombre'], $b['nombre']));
+    }
+    Response::json($result);
 }
 function require_guest_event_access(Database $db,array $user,string $guestId): void { $row=$db->one('SELECT event_id FROM guests WHERE id=?',[$guestId]); if(!$row){Response::error('Invitado no encontrado',404);exit;} require_event_access($user,$row['event_id']); }
 function guest_type_id(Database $db,string $name): string { $r=$db->one('SELECT id FROM guest_types WHERE name=?',[$name]); if($r)return $r['id']; $id=new_id('gt_'); $db->execute('INSERT INTO guest_types (id,name,color,sort_order) VALUES (?,?,?,?)',[$id,$name,'#1d4ed8',100]); return $id; }

@@ -1,0 +1,1 @@
+ALTER TABLE guests ADD COLUMN neighborhood VARCHAR(100) NULL AFTER sector;
