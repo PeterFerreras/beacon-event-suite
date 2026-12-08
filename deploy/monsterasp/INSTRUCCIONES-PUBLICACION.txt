@@ -18,6 +18,8 @@ ACTUALIZAR UN SITIO EXISTENTE
 6. En phpMyAdmin importa, en orden, las migraciones que no hayas aplicado:
    backend/database/02-actualizacion-tipos.sql
    backend/database/03-permisos-granulares.sql
+   backend/database/04-inscripcion-publica.sql
+   backend/database/05-sector-inscripcion.sql
 7. Reinicia el sitio.
 8. Cierra todas las pestañas antiguas y abre el sitio con Ctrl+F5.
 9. Comprueba:
