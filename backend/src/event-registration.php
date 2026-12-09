@@ -70,7 +70,8 @@ function registration_event(array $event, array $options): array {
 
 function registered_document(Database $db, string $eventId, string $document): ?array {
     return $db->one("SELECT id FROM guests WHERE event_id=?
-        AND (document_id=? OR REPLACE(REPLACE(REPLACE(document_id,'-',''),' ',''),'.','')=?) LIMIT 1",
+        AND (document_id=? OR REPLACE(REPLACE(REPLACE(document_id,'-',''),' ',''),'.','')=?)
+        ORDER BY (registration_request_hash IS NOT NULL) DESC LIMIT 1",
         [$eventId, $document, $document]);
 }
 

@@ -146,10 +146,17 @@ function guest_type_id(Database $db,string $name): string { $r=$db->one('SELECT 
 function create_guest(Database $db, string $eventId, bool $walkIn): void {
     $d = request_json();
     $name = str_input($d,'nombre');
-    $doc = normalize_doc(str_input($d,'cedula'));
+    $documentInput = str_input($d,'cedula','');
+    $doc = normalize_doc($documentInput);
     $email = str_input($d,'correo','');
+    $phone = $walkIn ? str_input($d,'telefono') : null;
     $confirmation = str_input($d,'confirmacion',$walkIn?'aceptado':'pendiente');
-    if (!$name || !$doc) { Response::error('El nombre y la cédula o documento son obligatorios',422); return; }
+    if (!$walkIn && (!$name || !$doc)) { Response::error('El nombre y la cédula o documento son obligatorios',422); return; }
+    if (!$name) { Response::error('El nombre es obligatorio',422); return; }
+    if ($walkIn && $documentInput !== '' && ($doc === '' || strlen($doc) > 50)) {
+        Response::error('La cédula o documento no es válido',422); return;
+    }
+    if ($phone !== null && strlen($phone) > 50) { Response::error('El teléfono no es válido',422); return; }
     if ($email && !valid_email($email)) { Response::error('El correo del invitado no es válido',422); return; }
     if (!in_array($confirmation,['aceptado','tentativo','rechazado','pendiente'],true)) { Response::error('Confirmación inválida',422); return; }
     $day = $walkIn ? str_input($d,'dia') : null;
@@ -164,12 +171,12 @@ function create_guest(Database $db, string $eventId, bool $walkIn): void {
         if ($day !== null && (!valid_date($day) || $day < $event['starts_on'] || $day > $event['ends_on'])) {
             Response::error('La fecha de asistencia debe pertenecer al evento.',422); return;
         }
-        if (registered_document($db,$eventId,$doc)) { Response::error('Este invitado ya está registrado en este evento',409); return; }
+        if (!$walkIn && registered_document($db,$eventId,$doc)) { Response::error('Este invitado ya está registrado en este evento',409); return; }
         $id = new_id($walkIn?'walk_':'g_');
         $type = str_input($d,'tipo',$walkIn?'Protocolo':'Estandar');
         $arrival = $walkIn ? event_time()->format('Y-m-d H:i:s') : str_input($d,'llegada');
-        $db->execute('INSERT INTO guests (id,event_id,guest_type_id,name,document_id,position,institution,email,confirmation,arrival_at,is_walk_in) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-            [$id,$eventId,guest_type_id($db,$type),$name,$doc,str_input($d,'cargo',''),str_input($d,'institucion',''),$email,$confirmation,$arrival,$walkIn?1:0]);
+        $db->execute('INSERT INTO guests (id,event_id,guest_type_id,name,document_id,position,institution,email,phone,confirmation,arrival_at,is_walk_in) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+            [$id,$eventId,guest_type_id($db,$type),$name,$doc,str_input($d,'cargo',''),str_input($d,'institucion',''),$email,$phone === '' ? null : $phone,$confirmation,$arrival,$walkIn?1:0]);
         if ($walkIn) {
             $db->execute("INSERT INTO attendance_logs (id,guest_id,action,happened_at,attendance_date) VALUES (?,?,'entrada',?,?)",
                 [new_id('att_'),$id,$arrival,$day ?? default_attendance_day($event, substr($arrival,0,10))]);
