@@ -28,7 +28,7 @@ function Reportes() {
   const events = useQuery({ queryKey: ["events"], queryFn: apiClient.events });
   const selectedEvent = events.data?.find((event) => event.id === eventId);
 
-  async function generateReport(key: string, format: "csv" | "pdf", label: string) {
+  async function generateReport(key: string, format: "xlsx" | "pdf", label: string) {
     if (key !== "visitantes" && !selectedEvent) {
       toast.error("Seleccione un evento para generar el reporte.");
       return;
@@ -93,10 +93,10 @@ function Reportes() {
                 size="sm"
                 className="flex-1"
                 disabled={loadingKey !== null || (r.key !== "visitantes" && !selectedEvent)}
-                onClick={() => generateReport(r.key, "csv", r.label)}
+                onClick={() => generateReport(r.key, "xlsx", r.label)}
               >
                 <FileSpreadsheet className="mr-1 h-4 w-4" />
-                Excel
+                Excel (.xlsx)
               </Button>
               <Button
                 size="sm"
