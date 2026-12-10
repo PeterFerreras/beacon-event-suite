@@ -350,38 +350,12 @@ function download_csv(array $data): void {
 }
 function download_pdf(array $data): void {
   $filename=safe_filename((string)$data['filename']).'-'.date('Ymd-His').'.pdf';
-  $lines=report_pdf_lines($data);
-  $pdf=build_text_pdf((string)$data['title'],$lines);
+  $pdf=build_report_table_pdf($data);
   http_response_code(200);
   header('Content-Type: application/pdf');
   header('Content-Disposition: attachment; filename="'.$filename.'"');
   header('Content-Length: '.strlen($pdf));
   echo $pdf;
-}
-function report_pdf_lines(array $data): array {
-  $lines=['Generado: '.date('Y-m-d H:i:s'),'Registros: '.count($data['rows']),''];
-  if(!$data['rows']&&!isset($data['event']))return array_merge($lines,['No hay registros para este reporte.']);
-  if(isset($data['groupBy'])){
-    foreach(report_groups($data) as $group){
-      $lines[]='Evento: '.$group['label'];
-      if(isset($group['meta']))$lines[]='Fecha: '.report_value($group['meta']['fecha']??'').' | Lugar: '.report_value($group['meta']['lugar']??'');
-      if(!$group['rows'])$lines[]='No hay registros para este reporte.';
-      foreach($group['rows'] as $i=>$row){
-        $parts=[];
-        foreach(report_detail_columns($data,true) as $c)$parts[]=$c[1].': '.report_value($row[$c[0]]??'');
-        foreach(explode("\n",wordwrap(($i+1).'. '.implode(' | ',$parts),95,"\n",true)) as $line)$lines[]=$line;
-      }
-      $lines[]='';
-    }
-    return $lines;
-  }
-  foreach($data['rows'] as $i=>$row){
-    $parts=[];
-    foreach($data['columns'] as $c)$parts[]=$c[1].': '.report_value($row[$c[0]]??'');
-    foreach(explode("\n",wordwrap(($i+1).'. '.implode(' | ',$parts),95,"\n",true)) as $line)$lines[]=$line;
-    $lines[]='';
-  }
-  return $lines;
 }
 function report_groups(array $data): array {
   if(isset($data['event'])){
@@ -401,13 +375,14 @@ function report_detail_columns(array $data,bool $skipIndex=false): array {
   $columns=array_values(array_filter($data['columns'],fn($c)=>!in_array($c[0],['evento','fecha','lugar'],true)));
   return $skipIndex?$columns:array_merge([['#','#']],$columns);
 }
-function build_text_pdf(string $title,array $lines): string {
-  $pages=array_chunk($lines,54);
+function build_report_table_pdf(array $data): string {
+  $layout=report_pdf_layout($data);
+  $pages=$layout['pages'];
   $objects=[];
   $catalogObj=pdf_add_object($objects,'');
   $pagesObj=pdf_add_object($objects,'');
-  $fontObj=pdf_add_object($objects,'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
-  $boldObj=pdf_add_object($objects,'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>');
+  $fontObj=pdf_add_object($objects,'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+  $boldObj=pdf_add_object($objects,'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
   $logo=pdf_logo_image();
   $logoObj=null;
   if($logo){
@@ -416,10 +391,10 @@ function build_text_pdf(string $title,array $lines): string {
   }
   $kids=[];
   foreach($pages as $pageIndex=>$pageLines){
-    $content=pdf_stream($title,$pageLines,$pageIndex+1,count($pages),(bool)$logoObj);
+    $content=report_pdf_table_stream($data,$layout,$pageLines,$pageIndex+1,count($pages),(bool)$logoObj);
     $contentObj=pdf_add_object($objects,'<< /Length '.strlen($content).' >>'."\nstream\n".$content."\nendstream");
     $resources='<< /Font << /F1 '.$fontObj.' 0 R /F2 '.$boldObj.' 0 R >>'.($logoObj?' /XObject << /Logo '.$logoObj.' 0 R >>':'').' >>';
-    $pageObj=pdf_add_object($objects,'<< /Type /Page /Parent '.$pagesObj.' 0 R /MediaBox [0 0 612 792] /Resources '.$resources.' /Contents '.$contentObj.' 0 R >>');
+    $pageObj=pdf_add_object($objects,'<< /Type /Page /Parent '.$pagesObj.' 0 R /MediaBox [0 0 792 612] /Resources '.$resources.' /Contents '.$contentObj.' 0 R >>');
     $kids[]=$pageObj.' 0 R';
   }
   $objects[$catalogObj-1]='<< /Type /Catalog /Pages '.$pagesObj.' 0 R >>';
@@ -431,43 +406,132 @@ function build_text_pdf(string $title,array $lines): string {
   return $pdf."trailer\n<< /Size ".(count($objects)+1)." /Root 1 0 R >>\nstartxref\n".$xref."\n%%EOF";
 }
 function pdf_add_object(array &$objects,string $body): int { $objects[]=$body; return count($objects); }
-function pdf_stream(string $title,array $lines,int $page,int $total,bool $hasLogo): string {
-  $cmd="0.02 0.12 0.24 rg 0 728 612 64 re f\n";
-  $cmd.="0.12 0.48 0.86 rg 0 728 612 4 re f\n";
-  if($hasLogo)$cmd.="q 58 0 0 24 36 748 cm /Logo Do Q\n";
-  else {$cmd.="1 1 1 rg 36 746 58 28 re f\n0.12 0.48 0.86 rg 42 757 46 6 re f\n";}
-  $cmd.="BT /F2 8 Tf 106 766 Td 1 0.66 0 rg (COSTA DEL FARO) Tj ET\n";
-  $cmd.="BT /F2 12 Tf 106 748 Td 1 1 1 rg (Registro de Eventos y Visitas) Tj ET\n";
-  $cmd.="BT /F1 8 Tf 508 748 Td 0.86 0.92 1 rg (Pagina ".$page." de ".$total.") Tj ET\n";
-  $cmd.="BT /F2 18 Tf 36 700 Td 0.03 0.11 0.22 rg (".pdf_escape($title).") Tj ET\n";
-  $cmd.="1 0.39 0.04 rg 36 690 42 2 re f\n";
-  $y=662;
-  foreach($lines as $line){
-    $text=(string)$line;
-    if($text===''){ $y-=8; continue; }
-    if(str_starts_with($text,'Generado:')||str_starts_with($text,'Registros:')){
-      $cmd.="BT /F1 8 Tf 36 ".$y." Td 0.29 0.35 0.43 rg (".pdf_escape($text).") Tj ET\n";
-      $y-=12;
-      continue;
-    }
-    if(str_starts_with($text,'Evento:')){
-      $y-=4;
-      $cmd.="0.91 0.96 1 rg 36 ".($y-8)." 540 20 re f\n";
-      $cmd.="0.12 0.48 0.86 rg 36 ".($y-8)." 4 20 re f\n";
-      $cmd.="BT /F2 10 Tf 48 ".$y." Td 0.03 0.11 0.22 rg (".pdf_escape($text).") Tj ET\n";
-      $y-=18;
-      continue;
-    }
-    if(str_starts_with($text,'Fecha:')){
-      $cmd.="BT /F1 8 Tf 48 ".$y." Td 0.29 0.35 0.43 rg (".pdf_escape($text).") Tj ET\n";
-      $y-=12;
-      continue;
-    }
-    $cmd.="BT /F1 7.2 Tf 48 ".$y." Td 0.08 0.12 0.18 rg (".pdf_escape($text).") Tj ET\n";
-    $y-=10;
+function report_pdf_encode(string $value): string {
+  if(function_exists('iconv')){
+    $encoded=@iconv('UTF-8','Windows-1252//TRANSLIT',$value);
+    if($encoded!==false)return $encoded;
   }
-  $cmd.="0.88 0.9 0.94 RG 36 34 540 0.5 re S\n";
-  $cmd.="BT /F1 7 Tf 36 22 Td 0.45 0.5 0.57 rg (Costa del Faro - Reporte institucional generado automaticamente) Tj ET\n";
+  if(function_exists('mb_convert_encoding'))return mb_convert_encoding($value,'Windows-1252','UTF-8');
+  return strtr($value,['á'=>"\xE1",'é'=>"\xE9",'í'=>"\xED",'ó'=>"\xF3",'ú'=>"\xFA",'ñ'=>"\xF1",'ü'=>"\xFC",'Á'=>"\xC1",'É'=>"\xC9",'Í'=>"\xCD",'Ó'=>"\xD3",'Ú'=>"\xDA",'Ñ'=>"\xD1",'Ü'=>"\xDC" ]);
+}
+function report_pdf_width(string $text,float $size): float {
+  // Conservative Helvetica widths in em; unknown characters reserve a full em.
+  $width=0;
+  for($i=0;$i<strlen($text);$i++){
+    $ch=$text[$i];
+    if(str_contains(" ilI.,:;!'|",$ch))$width+=0.32;
+    elseif(str_contains('frt()[]{}',$ch))$width+=0.43;
+    elseif(str_contains('mwMW@%&',$ch))$width+=1.02;
+    elseif(ctype_digit($ch))$width+=0.58;
+    elseif(ctype_upper($ch))$width+=0.79;
+    elseif(ctype_lower($ch))$width+=0.65;
+    else $width+=1.02;
+  }
+  return $width*$size;
+}
+function report_pdf_wrap(string $text,float $width,float $size): array {
+  $text=report_pdf_encode($text);
+  $lines=[];$line='';
+  foreach(explode(' ',$text) as $word){
+    if($word==='')continue;
+    $candidate=$line===''?$word:$line.' '.$word;
+    if(report_pdf_width($candidate,$size)<=$width){$line=$candidate;continue;}
+    if($line!==''){$lines[]=$line;$line='';}
+    foreach(str_split($word) as $ch){
+      if($line!==''&&report_pdf_width($line.$ch,$size)>$width){$lines[]=$line;$line='';}
+      $line.=$ch;
+    }
+  }
+  if($line!==''||!$lines)$lines[]=$line;
+  return $lines;
+}
+function report_pdf_layout(array $data): array {
+  $grouped=isset($data['groupBy']);
+  $columns=$grouped?report_detail_columns($data):array_merge([['#','#']],$data['columns']);
+  $labels=['cedula'=>'Documento','nombre'=>'Nombre completo','institucion'=>'Institución','area'=>'Área','telefono'=>'Teléfono','confirmacion'=>'Confirmación','esVisitante'=>'Externo','acompanantes'=>'Acompañantes'];
+  $weights=$grouped?[22,68,102,56,108,112,48,58,72,72,26]:[22,64,94,51,70,46,62,96,78,60,60,34,36];
+  if(count($weights)!==count($columns))$weights=array_fill(0,count($columns),1);
+  $total=array_sum($weights);$widths=[];$used=0;
+  foreach($weights as $i=>$weight){$w=$i===count($weights)-1?744-$used:round(744*$weight/$total,2);$widths[]=$w;$used+=$w;}
+  $headers=[];
+  foreach($columns as $i=>$col)$headers[]=report_pdf_wrap($labels[$col[0]]??$col[1],$widths[$i]-8,8);
+  $headerHeight=max(24, max(array_map('count',$headers))*10+8);
+  $meta=[];
+  if(isset($data['event'])){
+    $e=$data['event'];
+    $meta=array_merge(report_pdf_wrap('Evento: '.report_value($e['name']),724,10),report_pdf_wrap('Fecha: '.report_value($e['starts_on']).' | Lugar: '.report_value($e['location']),724,9));
+  }
+  $tableTop=491-(count($meta)?count($meta)*12+12:0);
+  $maxBody=$tableTop-$headerHeight-42;
+  $pages=[];$page=[];$remaining=$maxBody;
+  foreach($data['rows'] as $i=>$row){
+    $cells=[];
+    foreach($columns as $j=>$col){
+      $v=$col[0]==='#'?(string)($i+1):report_value($row[$col[0]]??null);
+      if($col[0]==='confirmacion')$v=['aceptado'=>'Confirmado','rechazado'=>'Rechazado','pendiente'=>'Pendiente','tentativo'=>'Tentativo'][$v]??$v;
+      if($col[0]==='esVisitante'&&$v==='Si')$v='Sí';
+      if(in_array($col[0],['llegada','entrada','salida'],true)&&preg_match('/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(?::(\d{2}))?$/',$v,$m))$v=$m[1].' '.$m[2].(isset($m[3])?':'.$m[3]:'');
+      $cells[]=report_pdf_wrap($v,$widths[$j]-8,8);
+    }
+    $lineCount=max(array_map('count',$cells));$offset=0;
+    while($offset<$lineCount){
+      // Keep ordinary rows intact; split only a row taller than a whole page.
+      $maxLines=max(1,(int)floor(($maxBody-8)/10));
+      $take=min($maxLines,$lineCount-$offset);$height=max(20,$take*10+8);
+      if($height>$remaining&&$page){$pages[]=$page;$page=[];$remaining=$maxBody;}
+      $fragment=array_map(fn($cell)=>array_slice($cell,$offset,$take),$cells);
+      if($offset>0)$fragment[0]=[(string)($i+1),'cont.'];
+      $page[]=['cells'=>$fragment,'height'=>$height,'index'=>$i];
+      $remaining-=$height;$offset+=$take;
+    }
+  }
+  if($page||!$pages)$pages[]=$page;
+  return compact('pages','widths','headers','headerHeight','tableTop','meta');
+}
+function report_pdf_text(float $x,float $y,string $encoded,float $size=8,string $font='F1',string $color='0.08 0.12 0.18'): string {
+  return "BT /$font $size Tf $x $y Td $color rg (".pdf_escape($encoded).") Tj ET\n";
+}
+function report_pdf_table_stream(array $data,array $layout,array $rows,int $page,int $total,bool $hasLogo): string {
+  $cmd="0.02 0.12 0.24 rg 0 552 792 60 re f\n0.12 0.48 0.86 rg 0 552 792 4 re f\n";
+  if($hasLogo)$cmd.="q 58 0 0 24 24 571 cm /Logo Do Q\n";
+  else $cmd.="1 1 1 rg 24 569 58 28 re f\n0.12 0.48 0.86 rg 30 580 46 6 re f\n";
+  $cmd.=report_pdf_text(94,589,'COSTA DEL FARO',8,'F2','1 0.66 0');
+  $cmd.=report_pdf_text(94,572,'Registro de Eventos y Visitas',12,'F2','1 1 1');
+  $cmd.=report_pdf_text(675,574,report_pdf_encode("Página $page de $total"),8,'F1','0.86 0.92 1');
+  $cmd.=report_pdf_text(24,530,report_pdf_encode((string)$data['title']),17,'F2');
+  $cmd.="1 0.39 0.04 rg 24 519 42 2 re f\n";
+  $cmd.=report_pdf_text(24,504,report_pdf_encode('Generado: '.date('Y-m-d H:i:s').'   |   Registros: '.count($data['rows'])),9,'F1','0.29 0.35 0.43');
+  $top=$layout['tableTop'];$y=$top;
+  if($layout['meta']){
+    $h=count($layout['meta'])*12+4;
+    $cmd.="0.91 0.96 1 rg 24 ".($top+6)." 744 $h re f\n0.12 0.48 0.86 rg 24 ".($top+6)." 3 $h re f\n";
+    $my=$top+$h-3;
+    foreach($layout['meta'] as $i=>$line){$cmd.=report_pdf_text(32,$my,$line,$i===0?10:9,$i===0?'F2':'F1');$my-=12;}
+  }
+  $head=$layout['headerHeight'];
+  $cmd.="0.02 0.12 0.24 rg 24 ".($y-$head)." 744 $head re f\n";
+  $x=24;
+  foreach($layout['headers'] as $i=>$lines){
+    $ty=$y-11;
+    foreach($lines as $line){$cmd.=report_pdf_text($x+4,$ty,$line,8,'F2','1 1 1');$ty-=10;}
+    $x+=$layout['widths'][$i];
+  }
+  $y-=$head;
+  foreach($rows as $row){
+    $h=$row['height'];$bottom=$y-$h;$fill=$row['index']%2===0?'1 1 1':'0.95 0.97 0.99';
+    $cmd.="$fill rg 24 $bottom 744 $h re f\n0.80 0.85 0.90 RG 0.4 w 24 $bottom 744 $h re S\n";
+    $x=24;
+    foreach($row['cells'] as $i=>$lines){
+      $ty=$y-11;
+      foreach($lines as $line){$cmd.=report_pdf_text($x+4,$ty,$line,8);$ty-=10;}
+      $x+=$layout['widths'][$i];
+      if($i<count($row['cells'])-1)$cmd.="0.80 0.85 0.90 RG $x $bottom m $x $y l S\n";
+    }
+    $y=$bottom;
+  }
+  if(!$rows)$cmd.=report_pdf_text(28,$y-20,report_pdf_encode('No hay registros para este reporte.'),10);
+  $cmd.="0.88 0.90 0.94 RG 24 33 744 0.5 re S\n";
+  $cmd.=report_pdf_text(24,20,report_pdf_encode('Costa del Faro - Reporte institucional generado automáticamente'),7,'F1','0.45 0.50 0.57');
   return $cmd;
 }
 function normalize_doc(?string $value): string { return strtoupper(preg_replace('/[^A-Za-z0-9]/','',(string)$value)); }
