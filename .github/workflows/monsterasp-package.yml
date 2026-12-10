@@ -36,6 +36,8 @@ jobs:
             php -l $_.FullName
             if ($LASTEXITCODE -ne 0) { throw "PHP lint failed" }
           }
+      - name: Test XLSX reports
+        run: php backend/tests/report-xlsx-test.php
       - run: composer install --working-dir=backend --no-dev --prefer-dist --no-interaction --optimize-autoloader
       - name: Build package
         shell: powershell
