@@ -21,7 +21,9 @@ jobs:
           php-version: '8.2'
           extensions: gd, zip, pdo_mysql, curl
           tools: composer
-      - run: npm ci
+      - name: Synchronize npm lockfile
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
       - name: Validate PHP
         shell: pwsh
         run: |
