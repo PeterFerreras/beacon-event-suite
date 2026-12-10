@@ -444,7 +444,7 @@ export const apiClient = {
     }),
   report: (tipo: string, eventId?: string) =>
     api<{ tipo: string; items: unknown[] }>(`/reports/${tipo}${eventId ? `?event_id=${encodeURIComponent(eventId)}` : ""}`),
-  downloadReport: (tipo: string, format: "csv" | "pdf", eventId?: string) => {
+  downloadReport: (tipo: string, format: "csv" | "xlsx" | "pdf", eventId?: string) => {
     const params = new URLSearchParams({ format });
     if (eventId) params.set("event_id", eventId);
     return download(`/reports/${tipo}?${params}`);
