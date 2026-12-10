@@ -304,7 +304,8 @@ function report(Database $db,string $type,array $user): void {
   }
   $data=report_dataset($db,$type,$event);
   if(!$data){Response::error('Reporte no soportado',404);return;}
-  if($format==='csv'||$format==='excel'||$format==='xlsx'){download_csv($data);return;}
+  if($format==='csv'){download_csv($data);return;}
+  if($format==='excel'||$format==='xlsx'){download_xlsx($data);return;}
   if($format==='pdf'){download_pdf($data);return;}
   Response::json(['tipo'=>$type,'items'=>$data['rows']]);
 }
@@ -347,6 +348,16 @@ function download_csv(array $data): void {
     foreach($data['rows'] as $row)fputcsv($out,array_map(fn($c)=>report_csv_value($row[$c[0]]??''),$data['columns']));
   }
   fclose($out);
+}
+function download_xlsx(array $data): void {
+  require_once __DIR__.'/../src/report-xlsx.php';
+  $filename=safe_filename((string)$data['filename']).'-'.date('Ymd-His').'.xlsx';
+  $xlsx=build_report_xlsx($data);
+  http_response_code(200);
+  header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  header('Content-Disposition: attachment; filename="'.$filename.'"');
+  header('Content-Length: '.strlen($xlsx));
+  echo $xlsx;
 }
 function download_pdf(array $data): void {
   $filename=safe_filename((string)$data['filename']).'-'.date('Ymd-His').'.pdf';
