@@ -1,0 +1,47 @@
+name: Paquete MonsterASP
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/monsterasp-package.yml'
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: gd, zip, pdo_mysql, curl
+          tools: composer
+      - run: npm ci
+      - name: Validate PHP
+        shell: pwsh
+        run: |
+          Get-ChildItem backend -Recurse -Filter *.php | ForEach-Object {
+            php -l $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw "PHP lint failed" }
+          }
+      - run: composer install --working-dir=backend --no-dev --prefer-dist --no-interaction --optimize-autoloader
+      - name: Build package
+        shell: powershell
+        run: ./deploy/monsterasp/build-package.ps1
+      - name: Check package for private configuration
+        shell: pwsh
+        run: |
+          $root = 'deploy/monsterasp/package/wwwroot'
+          $secrets = @(Get-ChildItem $root -Recurse -File -Force | Where-Object { $_.Name -in @('.env','database.env') -or $_.Extension -eq '.publishSettings' })
+          if ($secrets.Count) { throw "Private configuration in package" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beacon-event-suite-monsterasp
+          path: deploy/monsterasp/package/wwwroot/
+          if-no-files-found: error
+          retention-days: 7
