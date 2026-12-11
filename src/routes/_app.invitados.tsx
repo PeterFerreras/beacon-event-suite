@@ -181,6 +181,10 @@ function Invitados() {
   const [evId, setEvId] = useState("");
   const [q, setQ] = useState("");
   const [typeFilter, setTypeFilter] = useState("todos");
+  const [date, setDate] = useState("");
+  const [confirmationFilter, setConfirmationFilter] = useState("all");
+  const [attendanceFilter, setAttendanceFilter] = useState("all");
+  const [exporting, setExporting] = useState(false);
   const [badge, setBadge] = useState<BadgeData | null>(null);
   const [badgeOpen, setBadgeOpen] = useState(false);
   const [guestOpen, setGuestOpen] = useState(false);
@@ -194,7 +198,7 @@ function Invitados() {
   const [buscandoPadron, setBuscandoPadron] = useState(false);
   const [page, setPage] = useState(1);
   const ev = events.find((e) => e.id === evId);
-  const day = eventDay(ev);
+  const day = eventDay(ev, date);
   const importEvent = events.find((e) => e.id === importEventId);
 
   const { data: guestList = [], isLoading, isFetching, error: guestError, refetch } = useQuery({
@@ -273,14 +277,25 @@ function Invitados() {
   const typeOptions = useMemo(() => Array.from(new Set(guestList.map(g => g.tipo))).filter(Boolean).sort(), [guestList]);
   const list = useMemo(() => {
     return guestList.filter(guest => matchesGuestSearch(guest, q) &&
-      (typeFilter === "todos" || (typeFilter === "Prensa" ? guest.esPrensa || guest.tipo === "Prensa" : guest.tipo === typeFilter)));
-  }, [guestList, q, typeFilter]);
+      (typeFilter === "todos" || (typeFilter === "Prensa" ? guest.esPrensa || guest.tipo === "Prensa" : guest.tipo === typeFilter)) &&
+      (confirmationFilter === "all" || guest.confirmacion === confirmationFilter) &&
+      (attendanceFilter === "all" || (attendanceFilter === "presente" && !!guest.llegada && !guest.salida) || (attendanceFilter === "asistio" && !!guest.llegada) || (attendanceFilter === "salida" && !!guest.salida) || (attendanceFilter === "sin_entrada" && !guest.llegada)));
+  }, [guestList, q, typeFilter, confirmationFilter, attendanceFilter]);
   const checkOut = useMutation({
     mutationFn: (id: string) => apiClient.checkOutGuest(id, undefined, day),
     onSuccess: () => { invalidateGuests(); toast.success("Salida registrada"); },
     onError: (error) => toast.error(error.message),
   });
-  useEffect(() => { setTypeFilter("todos"); }, [evId]);
+  useEffect(() => { setTypeFilter("todos"); setDate(""); setConfirmationFilter("all"); setAttendanceFilter("all"); }, [evId]);
+  async function exportList(format: "pdf" | "xlsx") {
+    if (!evId || !can("reports.view")) return;
+    setExporting(true);
+    try {
+      await apiClient.downloadReport("asistencia", format, evId, {dia: day, categoria: typeFilter === "todos" ? "" : typeFilter, confirmacion: confirmationFilter === "all" ? "" : confirmationFilter, asistencia: attendanceFilter === "all" ? "" : attendanceFilter, q});
+      toast.success("Listado generado");
+    } catch (error) { toast.error(error instanceof Error ? error.message : "No se pudo generar el listado"); }
+    finally { setExporting(false); }
+  }
   const totalPages = Math.max(1, Math.ceil(list.length / GUESTS_PER_PAGE));
   const pagedList = useMemo(
     () => list.slice((page - 1) * GUESTS_PER_PAGE, page * GUESTS_PER_PAGE),
@@ -289,7 +304,7 @@ function Invitados() {
 
   useEffect(() => {
     setPage(1);
-  }, [evId, q, typeFilter]);
+  }, [evId, day, q, typeFilter, confirmationFilter, attendanceFilter]);
 
   useEffect(() => {
     if (page > totalPages) setPage(totalPages);
@@ -437,6 +452,7 @@ function Invitados() {
               <Input
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
+                maxLength={120}
                 placeholder="Buscar por nombre, documento o teléfono..."
                 className="pl-9"
               />
@@ -451,6 +467,15 @@ function Invitados() {
             </Select>
           </div>
 
+          <div className="mb-4 grid gap-3 sm:grid-cols-3">
+            <div className="space-y-1"><Label htmlFor="guest-day">Día del evento</Label><Input id="guest-day" type="date" min={ev?.fechaInicio} max={ev?.fechaFin} value={ev ? day : ""} disabled={!ev} onChange={e=>setDate(e.target.value)}/></div>
+            <div className="space-y-1"><Label>Confirmación</Label><Select value={confirmationFilter} onValueChange={setConfirmationFilter}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="all">Todas</SelectItem><SelectItem value="aceptado">Confirmado</SelectItem><SelectItem value="pendiente">Pendiente</SelectItem><SelectItem value="tentativo">Tentativo</SelectItem><SelectItem value="rechazado">Rechazado</SelectItem></SelectContent></Select></div>
+            <div className="space-y-1"><Label>Asistencia del día</Label><Select value={attendanceFilter} onValueChange={setAttendanceFilter}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="all">Todos</SelectItem><SelectItem value="asistio">Con entrada</SelectItem><SelectItem value="presente">Sin salida registrada</SelectItem><SelectItem value="salida">Con salida</SelectItem><SelectItem value="sin_entrada">Sin entrada registrada</SelectItem></SelectContent></Select></div>
+          </div>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm text-muted-foreground">{list.length} registros · {day}</span>
+            {can("reports.view") && <div className="flex gap-2"><Button size="sm" variant="outline" disabled={!evId||exporting||isLoading} onClick={()=>void exportList("xlsx")}><FileSpreadsheet className="mr-2 h-4 w-4"/>Excel filtrado</Button><Button size="sm" variant="outline" disabled={!evId||exporting||isLoading} onClick={()=>void exportList("pdf")}><Printer className="mr-2 h-4 w-4"/>PDF para imprimir</Button></div>}
+          </div>
           <Table>
             <TableHeader>
               <TableRow>
@@ -481,7 +506,7 @@ function Invitados() {
               {!isLoading && !guestError && list.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={7} className="py-8 text-center text-sm text-muted-foreground">
-                    {q.trim() || typeFilter !== "todos" ? "No hay invitados que coincidan con los filtros." : "No hay invitados registrados en este evento."}
+                    {q.trim() || typeFilter !== "todos" || confirmationFilter !== "all" || attendanceFilter !== "all" ? "No hay invitados que coincidan con los filtros." : "No hay invitados registrados en este evento."}
                   </TableCell>
                 </TableRow>
               )}
@@ -564,10 +589,11 @@ function Invitados() {
                               id: g.id,
                               cedula: g.cedula,
                               nombre: g.nombre,
-                              cargo: g.cargo,
-                              institucion: g.institucion,
+                              cargo: g.esPrensa ? g.funcionPrensa ?? g.cargo : g.cargo,
+                              institucion: g.esPrensa ? g.medioPrensa ?? g.institucion : g.institucion,
                               evento: ev?.nombre,
                               tipo: g.tipo,
+                              esPrensa: g.esPrensa,
                             });
                             setBadgeOpen(true);
                           }}
