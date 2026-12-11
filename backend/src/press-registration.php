@@ -38,22 +38,36 @@ function public_press_registration(Database $db, string $eventId, bool $submit):
         return;
     }
 
+    $db->pdo()->beginTransaction();
     try {
-        $inserted = $db->execute(
-            "INSERT INTO asistenciaPrensa (id,event_id,first_name,last_name,document_id,media_name,press_role,phone,email)
-             SELECT ?,id,?,?,?,?,?,?,? FROM events WHERE $available",
-            [new_id('pr_'), $values['nombre'], $values['apellido'], $document, $values['medio'],
-             $values['cargo'], $phone, $values['correo'], $eventId, $today]
+        $locked=$db->one("SELECT id FROM events WHERE $available FOR UPDATE",[$eventId,event_today()]);
+        if(!$locked){Response::error('La acreditación de prensa no está disponible.',404);return;}
+        $pressId=new_id('pr_');
+        $db->execute(
+            "INSERT INTO asistenciaPrensa (id,event_id,first_name,last_name,document_id,media_name,press_role,phone,email) VALUES (?,?,?,?,?,?,?,?,?)",
+            [$pressId,$eventId,$values['nombre'],$values['apellido'],$document,$values['medio'],$values['cargo'],$phone,$values['correo']]
         );
+        $existing=registered_document($db,$eventId,$document);
+        if($existing){
+            $guestId=$existing['id'];
+            // An existing invitation retains its category, confirmation and attendance.
+            $db->execute("UPDATE guests SET phone=COALESCE(NULLIF(phone,''),?), email=COALESCE(NULLIF(email,''),?) WHERE id=?",[$phone,$values['correo'],$guestId]);
+        }else{
+            $guestId=$pressId;
+            // The migration creates the category; reuse it instead of racing to create it.
+            $type=$db->one("SELECT id FROM guest_types WHERE name='Prensa'");
+            if(!$type)throw new RuntimeException('Falta aplicar la migración de integración de prensa.');
+            $db->execute("INSERT INTO guests (id,event_id,guest_type_id,name,document_id,position,institution,email,phone,confirmation,is_walk_in) VALUES (?,?,?,?,?,?,?,?,?,'aceptado',0)",
+                [$guestId,$eventId,$type['id'],$values['nombre'].' '.$values['apellido'],$document,$values['cargo'],$values['medio'],$values['correo'],$phone]);
+        }
+        $db->execute('INSERT INTO press_guest_links (press_id,guest_id) VALUES (?,?)',[$pressId,$guestId]);
+        $db->pdo()->commit();
     } catch (PDOException $error) {
         if ((int) ($error->errorInfo[1] ?? 0) !== 1062) throw $error;
-        Response::error('Ya existe una acreditación para esta cédula en el evento.', 409);
+        Response::error('Ya existe una acreditación para esta cédula en el evento.',409);
         return;
+    } finally {
+        if($db->pdo()->inTransaction())$db->pdo()->rollBack();
     }
-
-    if (!$inserted) {
-        Response::error('La acreditación de prensa no está disponible.', 404);
-        return;
-    }
-    Response::json(['registrado' => true], 201);
+    Response::json(['registrado'=>true],201);
 }
