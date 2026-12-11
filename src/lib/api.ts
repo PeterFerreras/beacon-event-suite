@@ -76,6 +76,8 @@ export type EventItem = {
 export type GuestConfirmation = "aceptado" | "tentativo" | "rechazado" | "pendiente";
 export type Guest = {
   esPrensa?: boolean;
+  funcionPrensa?: string | null;
+  medioPrensa?: string | null;
   id: string;
   eventoId: string;
   nombre: string;
