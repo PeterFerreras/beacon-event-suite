@@ -67,6 +67,18 @@ function guests_for_day(Database $db, array $guests, string $eventId, string $da
     return array_map(fn($guest) => attendance_for_day($guest, $day, $byGuest[$guest['id']] ?? []), $guests);
 }
 
+// A session report uses only explicitly attributed movements, never guessed times.
+function guests_for_session(Database $db,array $guests,string $eventId,string $sessionId): array {
+    $logs=$db->all("SELECT a.guest_id,a.action,a.happened_at FROM attendance_logs a
+        JOIN guests g ON g.id=a.guest_id JOIN event_sessions s ON s.id=a.event_session_id AND s.event_id=g.event_id
+        WHERE g.event_id=? AND s.id=? ORDER BY a.happened_at,a.id",[$eventId,$sessionId]);
+    $byGuest=[];
+    foreach($logs as $log)$byGuest[$log['guest_id']][]=$log;
+    return array_map(function($guest)use($byGuest){
+        $guest['legacy_entry']=false;$guest['legacy_exit']=false;
+        return attendance_for_day($guest,'',$byGuest[$guest['id']]??[]);
+    },$guests);
+}
 function check_guest(Database $db, string $guestId, bool $in): void {
     $data = request_json();
     $sessionId = str_input($data, 'sesionId') ?: null;

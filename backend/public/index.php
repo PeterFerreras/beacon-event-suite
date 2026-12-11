@@ -116,7 +116,7 @@ function sessions(Database $db,string $eventId): array { return $db->all('SELECT
 function event_by_id(Database $db,string $id): ?array { $r=$db->one(event_sql().' WHERE e.id=?',[$id]); return $r?event_row($r,sessions($db,$id)):null; }
 function create_event(Database $db,array $user): void { $d=request_json(); $name=str_input($d,'nombre'); if(!$name){Response::error('El nombre del evento es obligatorio',422);return;} $id=new_id('ev_'); $date=str_input($d,'fecha',date('Y-m-d')); $end=str_input($d,'fechaFin',$date); $startTime=str_input($d,'inicio','09:00'); $endTime=str_input($d,'fin','17:00'); $status=str_input($d,'estado'); if(!valid_date($date)||!valid_date($end)){Response::error('La fecha del evento no es valida',422);return;} if($end<$date){Response::error('La fecha final no puede ser anterior a la fecha inicial',422);return;} $status=$status?:event_status_for_dates($date,$end); if(!in_array($status,['borrador','activo','finalizado'],true)){Response::error('Estado invalido',422);return;} if(!valid_time($startTime)||!valid_time($endTime)){Response::error('El horario del evento no es valido',422);return;} if($date===$end&&$endTime<=$startTime){Response::error('La hora final debe ser mayor que la hora inicial',422);return;} if($db->one('SELECT id FROM events WHERE LOWER(name)=LOWER(?) AND starts_on=?',[$name,$date])){Response::error('Ya existe un evento con ese nombre en esa fecha',409);return;} $db->pdo()->beginTransaction(); $db->execute('INSERT INTO events (id,name,description,starts_on,ends_on,location,status,requires_confirmation) VALUES (?,?,?,?,?,?,?,?)',[$id,$name,str_input($d,'descripcion',''),$date,$end,str_input($d,'lugar','Sin ubicacion'),$status,bool_input($d,'requiereConfirmacion',true)?1:0]); $db->execute('INSERT INTO event_sessions (id,event_id,name,session_date,starts_at,ends_at) VALUES (?,?,?,?,?,?)',[new_id('ses_'),$id,'Horario principal',$date,$startTime,$endTime]); if($user['role']!==ROLE_ADMIN&&empty($user['all_events']))$db->execute('INSERT INTO user_event_access (user_id,event_id) VALUES (?,?)',[$user['id'],$id]); $db->pdo()->commit(); Response::json(event_by_id($db,$id),201); }
 function update_event(Database $db,string $id): void { $d=request_json(); $sets=[]; $p=[]; $map=['nombre'=>'name','descripcion'=>'description','fechaInicio'=>'starts_on','fechaFin'=>'ends_on','lugar'=>'location','estado'=>'status']; foreach($map as $input=>$column){ if(array_key_exists($input,$d)){ if($input==='estado'&&!in_array((string)$d[$input],['borrador','activo','finalizado'],true)){Response::error('Estado invalido',422);return;} $sets[]="$column=?"; $p[]=is_scalar($d[$input])?(string)$d[$input]:null; } } if(array_key_exists('requiereConfirmacion',$d)){ $sets[]='requires_confirmation=?'; $p[]=bool_input($d,'requiereConfirmacion',false)?1:0; } if(!$sets){ $ev=event_by_id($db,$id); $ev?Response::json($ev):Response::error('Evento no encontrado',404); return; } $p[]=$id; $db->execute('UPDATE events SET '.implode(',',$sets).' WHERE id=?',$p); $ev=event_by_id($db,$id); $ev?Response::json($ev):Response::error('Evento no encontrado',404); }
-function guest_select(): string { return 'SELECT g.*,gt.name AS type_name,'.attendance_legacy_columns().' FROM guests g JOIN guest_types gt ON gt.id=g.guest_type_id'; }
+function guest_select(): string { return 'SELECT g.*,gt.name AS type_name,EXISTS (SELECT 1 FROM press_guest_links pl WHERE pl.guest_id=g.id) AS is_press,(SELECT p.press_role FROM press_guest_links pl JOIN asistenciaPrensa p ON p.id=pl.press_id WHERE pl.guest_id=g.id ORDER BY p.id LIMIT 1) AS press_role,(SELECT p.media_name FROM press_guest_links pl JOIN asistenciaPrensa p ON p.id=pl.press_id WHERE pl.guest_id=g.id ORDER BY p.id LIMIT 1) AS press_media,'.attendance_legacy_columns().' FROM guests g JOIN guest_types gt ON gt.id=g.guest_type_id'; }
 function guests(Database $db,array $user,?string $eventId): void { $sql=guest_select(); $p=[];$where=[]; if($eventId){$where[]='g.event_id=?';$p[]=$eventId;} if($user['role']!==ROLE_ADMIN&&empty($user['all_events'])){$where[]='EXISTS (SELECT 1 FROM user_event_access uea WHERE uea.user_id=? AND uea.event_id=g.event_id)';$p[]=$user['id'];} if($where)$sql.=' WHERE '.implode(' AND ',$where); $rows=$db->all($sql.' ORDER BY g.name',$p);
     $day=$_GET['dia']??null;
     if ($eventId && $day !== null) {
@@ -129,16 +129,6 @@ function guests(Database $db,array $user,?string $eventId): void { $sql=guest_se
         if (!$includeContact) unset($guest['telefono'],$guest['provincia'],$guest['municipio'],$guest['sector']);
         return $guest;
     }, $rows);
-    if (($_GET['prensa'] ?? null) === '1' && has_permission($user, 'guests.view')) {
-        $pressSql = "SELECT g.*, CONCAT(g.first_name,' ',g.last_name) AS name, g.press_role AS position,
-            g.media_name AS institution, 'Prensa' AS type_name, 'aceptado' AS confirmation,
-            NULL AS arrival_at, NULL AS departure_at, 0 AS is_walk_in FROM asistenciaPrensa g";
-        if ($where) $pressSql .= ' WHERE '.implode(' AND ', $where);
-        foreach ($db->all($pressSql, $p) as $row) {
-            $result[] = guest_row($row) + ['esPrensa' => true];
-        }
-        usort($result, fn($a, $b) => strcasecmp($a['nombre'], $b['nombre']));
-    }
     Response::json($result);
 }
 function require_guest_event_access(Database $db,array $user,string $guestId): void { $row=$db->one('SELECT event_id FROM guests WHERE id=?',[$guestId]); if(!$row){Response::error('Invitado no encontrado',404);exit;} require_event_access($user,$row['event_id']); }
@@ -149,7 +139,7 @@ function create_guest(Database $db, string $eventId, bool $walkIn): void {
     $documentInput = str_input($d,'cedula','');
     $doc = normalize_doc($documentInput);
     $email = str_input($d,'correo','');
-    $phone = $walkIn ? str_input($d,'telefono') : null;
+    $phone = str_input($d,'telefono');
     $confirmation = str_input($d,'confirmacion',$walkIn?'aceptado':'pendiente');
     if (!$walkIn && (!$name || !$doc)) { Response::error('El nombre y la cédula o documento son obligatorios',422); return; }
     if (!$name) { Response::error('El nombre es obligatorio',422); return; }
@@ -218,9 +208,11 @@ function import_guests(Database $db,string $eventId): void {
                 $errors[]=['fila'=>$line,'error'=>'El documento ya existe en este evento'];continue;
             }
             $seen[$doc]=true;
+            $phone=str_input($row,'telefono','');
+            if(strlen($phone)>50){$errors[]=['fila'=>$line,'error'=>'Teléfono demasiado largo'];continue;}
             $type=str_input($row,'tipo','Estandar')?:'Estandar';
-            $db->execute('INSERT INTO guests (id,event_id,guest_type_id,name,document_id,position,institution,email,confirmation,is_walk_in) VALUES (?,?,?,?,?,?,?,?,?,0)',[
-                new_id('g_'),$eventId,guest_type_id($db,$type),$name,$doc,str_input($row,'cargo',''),str_input($row,'institucion',''),$email,$confirmation
+            $db->execute('INSERT INTO guests (id,event_id,guest_type_id,name,document_id,position,institution,email,phone,confirmation,is_walk_in) VALUES (?,?,?,?,?,?,?,?,?,?,0)',[
+                new_id('g_'),$eventId,guest_type_id($db,$type),$name,$doc,str_input($row,'cargo',''),str_input($row,'institucion',''),$email,$phone?:null,$confirmation
             ]);
             $imported++;
         }
@@ -294,13 +286,37 @@ function create_guest_type(Database $db): void { $name=str_input(request_json(),
 function report(Database $db,string $type,array $user): void {
   $format=strtolower((string)($_GET['format']??'json'));
   $event=null;
-  if(in_array($type,['asistencia','confirmados','ausentes'],true)){
+  if(in_array($type,['asistencia','confirmados','ausentes','prensa'],true)){
     $rawEventId=$_GET['event_id']??null;
     if(!is_string($rawEventId)||trim($rawEventId)===''){Response::error('Seleccione un evento para generar el reporte',422);return;}
     $eventId=trim($rawEventId);
     if(!can_access_event($user,$eventId)){Response::error('No tiene acceso a este evento',403);return;}
-    $event=$db->one('SELECT id,name,starts_on,location FROM events WHERE id=?',[$eventId]);
+    $event=$db->one('SELECT id,name,starts_on,ends_on,location FROM events WHERE id=?',[$eventId]);
     if(!$event){Response::error('Evento no encontrado',404);return;}
+    $day=$_GET['dia']??'';$sessionId=$_GET['sesion_id']??'';
+    if(!is_string($day)||!is_string($sessionId)){Response::error('Filtro de fecha o sesión inválido',422);return;}
+    if($sessionId!==''){
+      $session=$db->one('SELECT * FROM event_sessions WHERE id=? AND event_id=?',[$sessionId,$eventId]);
+      if(!$session||($day!==''&&$day!==$session['session_date'])){Response::error('La sesión no pertenece al evento o día',422);return;}
+      $day=$session['session_date'];
+      $event['report_session']=$sessionId;
+    }
+    if($day!==''&&(!valid_date($day)||$day<$event['starts_on']||$day>$event['ends_on'])){Response::error('El día no pertenece al evento',422);return;}
+    $event['report_day']=$day;
+    $event['report_scope']=$day===''?($event['starts_on'].' a '.$event['ends_on']):$day;
+    if(isset($session))$event['report_scope'].=' | '.$session['name'].' ('.$session['starts_at'].'–'.$session['ends_at'].')';
+    foreach(['categoria','confirmacion','asistencia','q'] as $key){
+      $v=$_GET[$key]??'';
+      if(!is_string($v)||strlen($v)>250){Response::error('Filtro inválido',422);return;}
+      $event['report_filters'][$key]=$v;
+    }
+    if(!in_array($event['report_filters']['confirmacion'],['','aceptado','tentativo','rechazado','pendiente'],true)||!in_array($event['report_filters']['asistencia'],['','presente','salida','sin_entrada','asistio'],true)){Response::error('Filtro inválido',422);return;}
+    $event['report_filter_label']=implode(' | ',array_filter([
+      $event['report_filters']['categoria']!==''?'Tipo: '.$event['report_filters']['categoria']:'',
+      $event['report_filters']['confirmacion']!==''?'Confirmación: '.$event['report_filters']['confirmacion']:'',
+      $event['report_filters']['asistencia']!==''?'Asistencia: '.$event['report_filters']['asistencia']:'',
+      $event['report_filters']['q']!==''?'Búsqueda: '.$event['report_filters']['q']:''
+    ]));
   }
   $data=report_dataset($db,$type,$event);
   if(!$data){Response::error('Reporte no soportado',404);return;}
@@ -309,20 +325,68 @@ function report(Database $db,string $type,array $user): void {
   if($format==='pdf'){download_pdf($data);return;}
   Response::json(['tipo'=>$type,'items'=>$data['rows']]);
 }
+function report_scope_rows(Database $db,array $rows,array $event): array {
+  if(!empty($event['report_session']))return guests_for_session($db,$rows,$event['id'],$event['report_session']);
+  if(!empty($event['report_day']))return guests_for_day($db,$rows,$event['id'],$event['report_day']);
+  return $rows;
+}
+function report_search_text(mixed $v): string {
+  $text=(string)($v??'');
+  $text=strtr($text,['Á'=>'a','É'=>'e','Í'=>'i','Ó'=>'o','Ú'=>'u','Ü'=>'u','Ñ'=>'n','á'=>'a','é'=>'e','í'=>'i','ó'=>'o','ú'=>'u','ü'=>'u','ñ'=>'n']);
+  return strtolower($text);
+}
+function report_filter_rows(array $rows,array $event): array {
+  $f=$event['report_filters']??[];
+  $category=$f['categoria']??'';$confirmation=$f['confirmacion']??'';$attendance=$f['asistencia']??'';
+  $q=trim(report_search_text($f['q']??''));
+  return array_values(array_filter($rows,function($r)use($category,$confirmation,$attendance,$q){
+    if($category!==''&&($category==='Prensa'?empty($r['esPrensa']):$r['tipo']!==$category))return false;
+    if($confirmation!==''&&$r['confirmacion']!==$confirmation)return false;
+    if($attendance==='presente'&&(!$r['llegada']||$r['salida']))return false;
+    if($attendance==='salida'&&!$r['salida'])return false;
+    if($attendance==='sin_entrada'&&$r['llegada'])return false;
+    if($attendance==='asistio'&&!$r['llegada'])return false;
+    if($q==='')return true;
+    $text=report_search_text(implode(' ',[$r['nombre']??'',$r['institucion']??'',$r['tipo']??'',$r['correo']??'',$r['telefono']??'',!empty($r['esPrensa'])?'Prensa':'']));
+    $match=true;foreach(preg_split('/\s+/',$q) as $word)if(!str_contains($text,$word)){$match=false;break;}
+    if($match)return true;
+    $doc=preg_replace('/[^a-z0-9]/','',$q);
+    return $doc!==''&&(str_contains(preg_replace('/[^a-z0-9]/','',report_search_text($r['cedula']??'')),$doc)||str_contains(preg_replace('/[^a-z0-9]/','',report_search_text($r['telefono']??'')),$doc));
+  }));
+}
 function report_dataset(Database $db,string $type,?array $event): ?array {
   if($type==='visitantes'){
     $rows=array_map('visitor_row',$db->all(visitor_select().' ORDER BY vs.entry_at DESC'));
     $columns=[['cedula','Documento'],['nombre','Nombre'],['cargo','Cargo'],['institucion','Institucion'],['area','Area'],['telefono','Telefono'],['correo','Correo'],['motivo','Motivo'],['entrada','Entrada'],['salida','Salida'],['status','Estado'],['acompanantes','Acompanantes']];
     return ['title'=>'Reporte de visitantes','filename'=>$type,'columns'=>$columns,'rows'=>$rows];
   }
-  if(in_array($type,['asistencia','confirmados','ausentes'],true)){
+  if(in_array($type,['asistencia','confirmados','ausentes','prensa'],true)){
     if(!$event)return null;
-    $sql='SELECT g.*,gt.name AS type_name,e.name AS event_name,e.starts_on AS event_date,e.location AS event_location FROM guests g JOIN guest_types gt ON gt.id=g.guest_type_id JOIN events e ON e.id=g.event_id WHERE g.event_id=? ORDER BY g.name,g.id';
+    if($type==='prensa'){
+      $sql="SELECT g.*,gt.name AS type_name, e.name AS event_name,e.starts_on AS event_date,e.location AS event_location,
+        COALESCE(p.press_role,g.position) AS press_role,COALESCE(p.media_name,g.institution) AS press_media,
+        COALESCE(NULLIF(p.phone,''),g.phone) AS press_phone, ".attendance_legacy_columns()."
+        FROM guests g JOIN guest_types gt ON gt.id=g.guest_type_id JOIN events e ON e.id=g.event_id
+        LEFT JOIN asistenciaPrensa p ON p.id=(SELECT MIN(pl.press_id) FROM press_guest_links pl WHERE pl.guest_id=g.id)
+        WHERE g.event_id=? AND (p.id IS NOT NULL OR gt.name='Prensa') ORDER BY g.name,g.id";
+      $rows=array_map(function($r){
+        return ['evento'=>$r['event_name'],'fecha'=>$r['event_date'],'lugar'=>$r['event_location'],
+          'funcionPrensa'=>$r['press_role'],'medioPrensa'=>$r['press_media'],'telefono'=>$r['press_phone'],'esPrensa'=>true,
+          'estadoPrensa'=>$r['confirmation']==='rechazado'?'Rechazado':($r['arrival_at']?($r['departure_at']?'Salida registrada':'Presente'):($r['confirmation']==='aceptado'?'Registrado':ucfirst($r['confirmation'])))]
+          +guest_row($r);
+      },report_scope_rows($db,$db->all($sql,[$event['id']]),$event));
+      $rows=report_filter_rows($rows,$event);
+      return ['title'=>'Listado de personal de prensa','filename'=>'prensa-'.$event['id'],'groupBy'=>'evento','event'=>$event,'columns'=>[
+        ['evento','Evento'],['fecha','Fecha'],['lugar','Lugar'],['cedula','Documento'],['nombre','Nombre'],['funcionPrensa','Función'],['medioPrensa','Medio de comunicación'],['telefono','Teléfono'],['estadoPrensa','Estado'],['llegada','Entrada'],['salida','Salida']],'rows'=>$rows];
+    }
+    $sql='SELECT g.*,gt.name AS type_name,EXISTS (SELECT 1 FROM press_guest_links pl WHERE pl.guest_id=g.id) AS is_press,e.name AS event_name,e.starts_on AS event_date,e.location AS event_location,'.attendance_legacy_columns().' FROM guests g JOIN guest_types gt ON gt.id=g.guest_type_id JOIN events e ON e.id=g.event_id WHERE g.event_id=? ORDER BY g.name,g.id';
     $params=[$event['id']];
-    $rows=array_map(fn($r)=>['evento'=>$r['event_name'],'fecha'=>$r['event_date'],'lugar'=>$r['event_location']]+guest_row($r),$db->all($sql,$params));
+    $rows=array_map(fn($r)=>['evento'=>$r['event_name'],'fecha'=>$r['event_date'],'lugar'=>$r['event_location']]+guest_row($r),report_scope_rows($db,$db->all($sql,$params),$event));
+    $rows=report_filter_rows($rows,$event);
+    foreach($rows as &$row){if(!empty($row['esPrensa'])&&strcasecmp($row['tipo'],'Prensa')!==0)$row['tipo'].=' / Prensa';}unset($row);
     if($type==='confirmados')$rows=array_values(array_filter($rows,fn($i)=>$i['confirmacion']==='aceptado'));
     if($type==='ausentes')$rows=array_values(array_filter($rows,fn($i)=>$i['confirmacion']==='aceptado'&&!$i['llegada']));
-    $titles=['asistencia'=>'Reporte de asistencia por evento','confirmados'=>'Reporte de invitados confirmados','ausentes'=>'Reporte de invitados ausentes'];
+    $titles=['asistencia'=>'Reporte de asistencia por evento','confirmados'=>'Reporte de invitados confirmados','ausentes'=>!empty($event['report_session'])?'Confirmados sin entrada registrada en la sesión':'Reporte de invitados ausentes'];
     return ['title'=>$titles[$type],'filename'=>$type.'-'.$event['id'],'groupBy'=>'evento','event'=>$event,'columns'=>[['evento','Evento'],['fecha','Fecha'],['lugar','Lugar'],['cedula','Documento'],['nombre','Nombre'],['cargo','Cargo'],['institucion','Institucion'],['telefono','Teléfono'],['correo','Correo'],['tipo','Tipo'],['confirmacion','Confirmacion'],['llegada','Entrada'],['salida','Salida'],['esVisitante','Visitante externo']],'rows'=>$rows];
   }
   return null;
@@ -371,7 +435,7 @@ function download_pdf(array $data): void {
 function report_groups(array $data): array {
   if(isset($data['event'])){
     $event=$data['event'];
-    return [['label'=>report_value($event['name']),'meta'=>['fecha'=>$event['starts_on'],'lugar'=>$event['location']],'rows'=>$data['rows']]];
+    return [['label'=>report_value($event['name']),'meta'=>['fecha'=>$event['report_scope']??$event['starts_on'],'lugar'=>$event['location']],'rows'=>$data['rows']]];
   }
   $key=(string)$data['groupBy'];
   $groups=[];
@@ -461,6 +525,7 @@ function report_pdf_layout(array $data): array {
   $columns=$grouped?report_detail_columns($data):array_merge([['#','#']],$data['columns']);
   $labels=['cedula'=>'Documento','nombre'=>'Nombre completo','institucion'=>'Institución','area'=>'Área','telefono'=>'Teléfono','confirmacion'=>'Confirmación','esVisitante'=>'Externo','acompanantes'=>'Acompañantes'];
   $weights=$grouped?[22,65,95,49,92,65,100,44,59,55,55,43]:[22,64,94,51,70,46,62,96,78,60,60,34,36];
+  if(str_starts_with((string)$data['filename'],'prensa-'))$weights=[26,77,133,85,148,83,76,58,58];
   if(count($weights)!==count($columns))$weights=array_fill(0,count($columns),1);
   $total=array_sum($weights);$widths=[];$used=0;
   foreach($weights as $i=>$weight){$w=$i===count($weights)-1?744-$used:round(744*$weight/$total,2);$widths[]=$w;$used+=$w;}
@@ -470,8 +535,9 @@ function report_pdf_layout(array $data): array {
   $meta=[];
   if(isset($data['event'])){
     $e=$data['event'];
-    $meta=array_merge(report_pdf_wrap('Evento: '.report_value($e['name']),724,10),report_pdf_wrap('Fecha: '.report_value($e['starts_on']).' | Lugar: '.report_value($e['location']),724,9));
+    $meta=array_merge(report_pdf_wrap('Evento: '.report_value($e['name']),724,10),report_pdf_wrap('Fecha: '.report_value($e['report_scope']??$e['starts_on']).' | Lugar: '.report_value($e['location']),724,9));
   }
+  if(!empty($data['event']['report_filter_label']))$meta=array_merge($meta,report_pdf_wrap($data['event']['report_filter_label'],724,9));
   $tableTop=491-(count($meta)?count($meta)*12+12:0);
   $maxBody=$tableTop-$headerHeight-42;
   $pages=[];$page=[];$remaining=$maxBody;

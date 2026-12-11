@@ -31,13 +31,13 @@ function build_report_xlsx(array $data): string {
     $columns=array_values(array_filter($data['columns'],fn($c)=>!isset($data['event'])||!in_array($c[0],['evento','fecha','lugar'],true)));
     array_unshift($columns,['#','N.º']);
     $labels=['cedula'=>'Documento','nombre'=>'Nombre completo','institucion'=>'Institución','area'=>'Área','telefono'=>'Teléfono','confirmacion'=>'Confirmación','esVisitante'=>'Visitante externo','acompanantes'=>'Acompañantes'];
-    $sizes=['#'=>7,'cedula'=>17,'nombre'=>32,'cargo'=>22,'institucion'=>43,'correo'=>40,'tipo'=>18,'confirmacion'=>20,'llegada'=>22,'entrada'=>22,'salida'=>22,'esVisitante'=>19,'area'=>22,'telefono'=>19,'motivo'=>42,'status'=>18,'acompanantes'=>19];
+    $sizes=['#'=>7,'cedula'=>17,'nombre'=>32,'cargo'=>22,'institucion'=>43,'correo'=>40,'tipo'=>18,'confirmacion'=>20,'llegada'=>22,'entrada'=>22,'salida'=>22,'esVisitante'=>19,'area'=>22,'telefono'=>19,'motivo'=>42,'funcionPrensa'=>23,'medioPrensa'=>40,'estadoPrensa'=>23,'status'=>18,'acompanantes'=>19];
     $last=report_xlsx_col(count($columns)-1);$lastRow=6+count($data['rows']);
     $rowXml='';
     $e=$data['event']??null;
-    $meta=['COSTA DEL FARO | Registro de Eventos y Visitas',(string)$data['title'],'Generado: '.date('Y-m-d H:i:s').'  |  Registros: '.count($data['rows']),$e?'Evento: '.($e['name']??''):'Historial general de visitantes',$e?'Fecha: '.($e['starts_on']??'').'  |  Lugar: '.($e['location']??''):''];
+    $meta=['COSTA DEL FARO | Registro de Eventos y Visitas',(string)$data['title'],'Generado: '.date('Y-m-d H:i:s').'  |  Registros: '.count($data['rows']),$e?'Evento: '.($e['name']??''):'Historial general de visitantes',$e?'Fecha: '.($e['report_scope']??$e['starts_on']??'').'  |  Lugar: '.($e['location']??'').(!empty($e['report_filter_label'])?'  |  '.$e['report_filter_label']:''):''];
     foreach($meta as $i=>$value){
-        $r=$i+1;$style=[1,2,3,4,4][$i];$height=[27,30,21,24,30][$i];
+        $r=$i+1;$style=[1,2,3,4,4][$i];$height=[27,30,21,24,48][$i];
         $rowXml.='<row r="'.$r.'" ht="'.$height.'" customHeight="1">';
         foreach($columns as $j=>$unused)$rowXml.=report_xlsx_cell(report_xlsx_col($j).$r,$j===0?$value:'',$style);
         $rowXml.='</row>';
