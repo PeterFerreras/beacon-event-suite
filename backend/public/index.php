@@ -328,6 +328,9 @@ function report(Database $db,string $type,array $user): void {
 function report_scope_rows(Database $db,array $rows,array $event): array {
   if(!empty($event['report_session']))return guests_for_session($db,$rows,$event['id'],$event['report_session']);
   if(!empty($event['report_day']))return guests_for_day($db,$rows,$event['id'],$event['report_day']);
+  $logs=$db->all("SELECT a.guest_id,a.registered_by_name FROM attendance_logs a JOIN guests g ON g.id=a.guest_id WHERE g.event_id=? AND a.action='entrada' AND a.happened_at=g.arrival_at ORDER BY a.id",[$event['id']]);
+  $operators=[];foreach($logs as $log){if(!array_key_exists($log['guest_id'],$operators))$operators[$log['guest_id']]=$log['registered_by_name'];}
+  foreach($rows as &$row)$row['entry_operator_name']=$operators[$row['id']]??null;unset($row);
   return $rows;
 }
 function report_search_text(mixed $v): string {
@@ -354,17 +357,23 @@ function report_filter_rows(array $rows,array $event): array {
     return $doc!==''&&(str_contains(preg_replace('/[^a-z0-9]/','',report_search_text($r['cedula']??'')),$doc)||str_contains(preg_replace('/[^a-z0-9]/','',report_search_text($r['telefono']??'')),$doc));
   }));
 }
+function report_registration_label(array $r): string {
+  return trim((string)($r['registered_by_name']??''))?:'Sin información';
+}
+function report_entry_operator_label(array $r): string {
+  return empty($r['arrival_at'])?'':(trim((string)($r['entry_operator_name']??''))?:'Sin información');
+}
 function report_dataset(Database $db,string $type,?array $event): ?array {
   if($type==='visitantes'){
-    $rows=array_map('visitor_row',$db->all(visitor_select().' ORDER BY vs.entry_at DESC'));
-    $columns=[['cedula','Documento'],['nombre','Nombre'],['cargo','Cargo'],['institucion','Institucion'],['area','Area'],['telefono','Telefono'],['correo','Correo'],['motivo','Motivo'],['entrada','Entrada'],['salida','Salida'],['status','Estado'],['acompanantes','Acompanantes']];
+    $rows=array_map(fn($r)=>['registradoPor'=>report_registration_label($r)]+visitor_row($r),$db->all(visitor_select().' ORDER BY vs.entry_at DESC'));
+    $columns=[['cedula','Documento'],['nombre','Nombre'],['cargo','Cargo'],['institucion','Institucion'],['area','Area'],['telefono','Telefono'],['correo','Correo'],['motivo','Motivo'],['entrada','Entrada'],['salida','Salida'],['status','Estado'],['acompanantes','Acompanantes'],['registradoPor','Registrado por']];
     return ['title'=>'Reporte de visitantes','filename'=>$type,'columns'=>$columns,'rows'=>$rows];
   }
   if(in_array($type,['asistencia','confirmados','ausentes','prensa'],true)){
     if(!$event)return null;
     if($type==='prensa'){
       $sql="SELECT g.*,gt.name AS type_name, e.name AS event_name,e.starts_on AS event_date,e.location AS event_location,
-        COALESCE(p.press_role,g.position) AS press_role,COALESCE(p.media_name,g.institution) AS press_media,
+        p.id AS press_registration_id,COALESCE(p.press_role,g.position) AS press_role,COALESCE(p.media_name,g.institution) AS press_media,
         COALESCE(NULLIF(p.phone,''),g.phone) AS press_phone, ".attendance_legacy_columns()."
         FROM guests g JOIN guest_types gt ON gt.id=g.guest_type_id JOIN events e ON e.id=g.event_id
         LEFT JOIN asistenciaPrensa p ON p.id=(SELECT MIN(pl.press_id) FROM press_guest_links pl WHERE pl.guest_id=g.id)
@@ -372,22 +381,23 @@ function report_dataset(Database $db,string $type,?array $event): ?array {
       $rows=array_map(function($r){
         return ['evento'=>$r['event_name'],'fecha'=>$r['event_date'],'lugar'=>$r['event_location'],
           'funcionPrensa'=>$r['press_role'],'medioPrensa'=>$r['press_media'],'telefono'=>$r['press_phone'],'esPrensa'=>true,
+          'registradoPor'=>!empty($r['press_registration_id'])?'Formulario de prensa':report_registration_label($r),'entradaPor'=>report_entry_operator_label($r),
           'estadoPrensa'=>$r['confirmation']==='rechazado'?'Rechazado':($r['arrival_at']?($r['departure_at']?'Salida registrada':'Presente'):($r['confirmation']==='aceptado'?'Registrado':ucfirst($r['confirmation'])))]
           +guest_row($r);
       },report_scope_rows($db,$db->all($sql,[$event['id']]),$event));
       $rows=report_filter_rows($rows,$event);
       return ['title'=>'Listado de personal de prensa','filename'=>'prensa-'.$event['id'],'groupBy'=>'evento','event'=>$event,'columns'=>[
-        ['evento','Evento'],['fecha','Fecha'],['lugar','Lugar'],['cedula','Documento'],['nombre','Nombre'],['funcionPrensa','Función'],['medioPrensa','Medio de comunicación'],['telefono','Teléfono'],['estadoPrensa','Estado'],['llegada','Entrada'],['salida','Salida']],'rows'=>$rows];
+        ['evento','Evento'],['fecha','Fecha'],['lugar','Lugar'],['cedula','Documento'],['nombre','Nombre'],['funcionPrensa','Función'],['medioPrensa','Medio de comunicación'],['telefono','Teléfono'],['estadoPrensa','Estado'],['llegada','Entrada'],['salida','Salida'],['registradoPor','Registrado por'],['entradaPor','Entrada registrada por']],'rows'=>$rows];
     }
     $sql='SELECT g.*,gt.name AS type_name,EXISTS (SELECT 1 FROM press_guest_links pl WHERE pl.guest_id=g.id) AS is_press,e.name AS event_name,e.starts_on AS event_date,e.location AS event_location,'.attendance_legacy_columns().' FROM guests g JOIN guest_types gt ON gt.id=g.guest_type_id JOIN events e ON e.id=g.event_id WHERE g.event_id=? ORDER BY g.name,g.id';
     $params=[$event['id']];
-    $rows=array_map(fn($r)=>['evento'=>$r['event_name'],'fecha'=>$r['event_date'],'lugar'=>$r['event_location']]+guest_row($r),report_scope_rows($db,$db->all($sql,$params),$event));
+    $rows=array_map(fn($r)=>['evento'=>$r['event_name'],'fecha'=>$r['event_date'],'lugar'=>$r['event_location'],'registradoPor'=>report_registration_label($r),'entradaPor'=>report_entry_operator_label($r)]+guest_row($r),report_scope_rows($db,$db->all($sql,$params),$event));
     $rows=report_filter_rows($rows,$event);
     foreach($rows as &$row){if(!empty($row['esPrensa'])&&strcasecmp($row['tipo'],'Prensa')!==0)$row['tipo'].=' / Prensa';}unset($row);
     if($type==='confirmados')$rows=array_values(array_filter($rows,fn($i)=>$i['confirmacion']==='aceptado'));
     if($type==='ausentes')$rows=array_values(array_filter($rows,fn($i)=>$i['confirmacion']==='aceptado'&&!$i['llegada']));
     $titles=['asistencia'=>'Reporte de asistencia por evento','confirmados'=>'Reporte de invitados confirmados','ausentes'=>!empty($event['report_session'])?'Confirmados sin entrada registrada en la sesión':'Reporte de invitados ausentes'];
-    return ['title'=>$titles[$type],'filename'=>$type.'-'.$event['id'],'groupBy'=>'evento','event'=>$event,'columns'=>[['evento','Evento'],['fecha','Fecha'],['lugar','Lugar'],['cedula','Documento'],['nombre','Nombre'],['cargo','Cargo'],['institucion','Institucion'],['telefono','Teléfono'],['correo','Correo'],['tipo','Tipo'],['confirmacion','Confirmacion'],['llegada','Entrada'],['salida','Salida'],['esVisitante','Visitante externo']],'rows'=>$rows];
+    return ['title'=>$titles[$type],'filename'=>$type.'-'.$event['id'],'groupBy'=>'evento','event'=>$event,'columns'=>[['evento','Evento'],['fecha','Fecha'],['lugar','Lugar'],['cedula','Documento'],['nombre','Nombre'],['cargo','Cargo'],['institucion','Institucion'],['telefono','Teléfono'],['correo','Correo'],['tipo','Tipo'],['confirmacion','Confirmacion'],['llegada','Entrada'],['salida','Salida'],['esVisitante','Visitante externo'],['registradoPor','Registrado por'],['entradaPor','Entrada registrada por']],'rows'=>$rows];
   }
   return null;
 }
@@ -526,6 +536,7 @@ function report_pdf_layout(array $data): array {
   $labels=['cedula'=>'Documento','nombre'=>'Nombre completo','institucion'=>'Institución','area'=>'Área','telefono'=>'Teléfono','confirmacion'=>'Confirmación','esVisitante'=>'Externo','acompanantes'=>'Acompañantes'];
   $weights=$grouped?[22,65,95,49,92,65,100,44,59,55,55,43]:[22,64,94,51,70,46,62,96,78,60,60,34,36];
   if(str_starts_with((string)$data['filename'],'prensa-'))$weights=[26,77,133,85,148,83,76,58,58];
+  foreach($columns as $col){if(in_array($col[0],['registradoPor','entradaPor'],true))$weights[]=82;}
   if(count($weights)!==count($columns))$weights=array_fill(0,count($columns),1);
   $total=array_sum($weights);$widths=[];$used=0;
   foreach($weights as $i=>$weight){$w=$i===count($weights)-1?744-$used:round(744*$weight/$total,2);$widths[]=$w;$used+=$w;}
