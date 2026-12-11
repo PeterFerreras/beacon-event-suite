@@ -31,7 +31,7 @@ function build_report_xlsx(array $data): string {
     $columns=array_values(array_filter($data['columns'],fn($c)=>!isset($data['event'])||!in_array($c[0],['evento','fecha','lugar'],true)));
     array_unshift($columns,['#','N.º']);
     $labels=['cedula'=>'Documento','nombre'=>'Nombre completo','institucion'=>'Institución','area'=>'Área','telefono'=>'Teléfono','confirmacion'=>'Confirmación','esVisitante'=>'Visitante externo','acompanantes'=>'Acompañantes'];
-    $sizes=['#'=>7,'cedula'=>17,'nombre'=>32,'cargo'=>22,'institucion'=>43,'correo'=>40,'tipo'=>18,'confirmacion'=>20,'llegada'=>22,'entrada'=>22,'salida'=>22,'esVisitante'=>19,'area'=>22,'telefono'=>19,'motivo'=>42,'funcionPrensa'=>23,'medioPrensa'=>40,'estadoPrensa'=>23,'status'=>18,'acompanantes'=>19];
+    $sizes=['#'=>7,'cedula'=>17,'nombre'=>32,'cargo'=>22,'institucion'=>43,'correo'=>40,'tipo'=>18,'confirmacion'=>20,'llegada'=>22,'entrada'=>22,'salida'=>22,'esVisitante'=>19,'area'=>22,'telefono'=>19,'motivo'=>42,'funcionPrensa'=>23,'medioPrensa'=>40,'estadoPrensa'=>23,'registradoPor'=>32,'entradaPor'=>32,'status'=>18,'acompanantes'=>19];
     $last=report_xlsx_col(count($columns)-1);$lastRow=6+count($data['rows']);
     $rowXml='';
     $e=$data['event']??null;
