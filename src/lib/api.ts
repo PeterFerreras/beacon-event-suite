@@ -447,9 +447,10 @@ export const apiClient = {
     }),
   report: (tipo: string, eventId?: string) =>
     api<{ tipo: string; items: unknown[] }>(`/reports/${tipo}${eventId ? `?event_id=${encodeURIComponent(eventId)}` : ""}`),
-  downloadReport: (tipo: string, format: "csv" | "xlsx" | "pdf", eventId?: string) => {
+  downloadReport: (tipo: string, format: "csv" | "xlsx" | "pdf", eventId?: string, filters: { dia?: string; sesion_id?: string; categoria?: string; confirmacion?: string; asistencia?: string; q?: string } = {}) => {
     const params = new URLSearchParams({ format });
     if (eventId) params.set("event_id", eventId);
+    for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value);
     return download(`/reports/${tipo}?${params}`);
   },
   // Padron
