@@ -65,6 +65,9 @@ Copy-Item -LiteralPath (Join-Path $projectRoot "backend\database\2026-12-02-regi
 Copy-Item -LiteralPath (Join-Path $projectRoot "backend\database\2026-12-08-mail-center.sql") -Destination (Join-Path $databaseTarget "06-centro-correo.sql")
 Copy-Item -LiteralPath (Join-Path $projectRoot "backend\database\2026-12-08-party-access.sql") -Destination (Join-Path $databaseTarget "07-control-fiestas.sql")
 
+Copy-Item -LiteralPath (Join-Path $projectRoot "backend\database\2026-12-07-press-registration.sql") -Destination (Join-Path $databaseTarget "08-registro-prensa.sql")
+Copy-Item -LiteralPath (Join-Path $projectRoot "backend\database\2026-12-11-press-guest-integration.sql") -Destination (Join-Path $databaseTarget "09-integracion-prensa.sql")
+
 if (Test-Path $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
