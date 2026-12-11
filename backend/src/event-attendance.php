@@ -27,7 +27,7 @@ function attendance_day_sql(): string {
 
 function attendance_state(Database $db, array $guest, string $day): array {
     $logs = $db->all(
-        'SELECT a.action,a.happened_at FROM attendance_logs a
+        'SELECT a.action,a.happened_at,a.registered_by_name FROM attendance_logs a
          LEFT JOIN event_sessions s ON s.id=a.event_session_id AND s.event_id=?
          WHERE a.guest_id=? AND '.attendance_day_sql().'=?
          ORDER BY a.happened_at',
@@ -37,9 +37,9 @@ function attendance_state(Database $db, array $guest, string $day): array {
 }
 
 function attendance_for_day(array $guest, string $day, array $logs): array {
-    $entry = $exit = null;
+    $entry = $exit = $entryOperator = null;
     foreach ($logs as $log) {
-        if ($log['action'] === 'entrada') $entry ??= $log['happened_at'];
+        if ($log['action'] === 'entrada') { if ($entry===null) { $entry=$log['happened_at']; $entryOperator=$log['registered_by_name']??null; } }
         else $exit = $log['happened_at'];
     }
     // Older imports and walk-ins may only have timestamps on the guest.
@@ -49,13 +49,14 @@ function attendance_for_day(array $guest, string $day, array $logs): array {
         elseif ($exit === $guest['departure_at']) $exit = null;
     }
     $guest['arrival_at'] = $entry;
+    $guest['entry_operator_name']=$entryOperator;
     $guest['departure_at'] = $entry ? $exit : null;
     return $guest;
 }
 
 function guests_for_day(Database $db, array $guests, string $eventId, string $day): array {
     $logs = $db->all(
-        'SELECT a.guest_id,a.action,a.happened_at FROM attendance_logs a
+        'SELECT a.guest_id,a.action,a.happened_at,a.registered_by_name FROM attendance_logs a
          JOIN guests g ON g.id=a.guest_id
          LEFT JOIN event_sessions s ON s.id=a.event_session_id AND s.event_id=g.event_id
          WHERE g.event_id=? AND '.attendance_day_sql().'=?
@@ -69,7 +70,7 @@ function guests_for_day(Database $db, array $guests, string $eventId, string $da
 
 // A session report uses only explicitly attributed movements, never guessed times.
 function guests_for_session(Database $db,array $guests,string $eventId,string $sessionId): array {
-    $logs=$db->all("SELECT a.guest_id,a.action,a.happened_at FROM attendance_logs a
+    $logs=$db->all("SELECT a.guest_id,a.action,a.happened_at,a.registered_by_name FROM attendance_logs a
         JOIN guests g ON g.id=a.guest_id JOIN event_sessions s ON s.id=a.event_session_id AND s.event_id=g.event_id
         WHERE g.event_id=? AND s.id=? ORDER BY a.happened_at,a.id",[$eventId,$sessionId]);
     $byGuest=[];
@@ -79,7 +80,7 @@ function guests_for_session(Database $db,array $guests,string $eventId,string $s
         return attendance_for_day($guest,'',$byGuest[$guest['id']]??[]);
     },$guests);
 }
-function check_guest(Database $db, string $guestId, bool $in): void {
+function check_guest(Database $db, string $guestId, bool $in,array $user): void {
     $data = request_json();
     $sessionId = str_input($data, 'sesionId') ?: null;
     $requestedDay = str_input($data, 'dia');
@@ -107,8 +108,8 @@ function check_guest(Database $db, string $guestId, bool $in): void {
 
         $time = event_time()->format('Y-m-d H:i:s');
         $action = $in ? 'entrada' : 'salida';
-        $db->execute('INSERT INTO attendance_logs (id,guest_id,event_session_id,action,happened_at,attendance_date) VALUES (?,?,?,?,?,?)',
-            [new_id('att_'),$guestId,$sessionId,$action,$time,$day]);
+        $db->execute('INSERT INTO attendance_logs (id,guest_id,event_session_id,action,happened_at,attendance_date,registered_by_id,registered_by_name) VALUES (?,?,?,?,?,?,?,?)',
+            [new_id('att_'),$guestId,$sessionId,$action,$time,$day,$user['id'],$user['name']]);
         // Preserve aggregate attendance for existing reports and event totals.
         $sql = $in ? 'arrival_at=COALESCE(arrival_at,?)' : 'departure_at=COALESCE(departure_at,?)';
         $db->execute('UPDATE guests SET '.$sql.' WHERE id=?', [$time,$guestId]);
