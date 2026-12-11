@@ -57,7 +57,7 @@ function public_press_registration(Database $db, string $eventId, bool $submit):
             // The migration creates the category; reuse it instead of racing to create it.
             $type=$db->one("SELECT id FROM guest_types WHERE name='Prensa'");
             if(!$type)throw new RuntimeException('Falta aplicar la migración de integración de prensa.');
-            $db->execute("INSERT INTO guests (id,event_id,guest_type_id,name,document_id,position,institution,email,phone,confirmation,is_walk_in) VALUES (?,?,?,?,?,?,?,?,?,'aceptado',0)",
+            $db->execute("INSERT INTO guests (id,event_id,guest_type_id,name,document_id,position,institution,email,phone,confirmation,is_walk_in,registered_by_name) VALUES (?,?,?,?,?,?,?,?,?,'aceptado',0,'Formulario de prensa')",
                 [$guestId,$eventId,$type['id'],$values['nombre'].' '.$values['apellido'],$document,$values['cargo'],$values['medio'],$values['correo'],$phone]);
         }
         $db->execute('INSERT INTO press_guest_links (press_id,guest_id) VALUES (?,?)',[$pressId,$guestId]);
