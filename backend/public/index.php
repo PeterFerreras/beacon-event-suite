@@ -386,7 +386,7 @@ function report_dataset(Database $db,string $type,?array $event): ?array {
     foreach($rows as &$row){if(!empty($row['esPrensa'])&&strcasecmp($row['tipo'],'Prensa')!==0)$row['tipo'].=' / Prensa';}unset($row);
     if($type==='confirmados')$rows=array_values(array_filter($rows,fn($i)=>$i['confirmacion']==='aceptado'));
     if($type==='ausentes')$rows=array_values(array_filter($rows,fn($i)=>$i['confirmacion']==='aceptado'&&!$i['llegada']));
-    $titles=['asistencia'=>'Reporte de asistencia por evento','confirmados'=>'Reporte de invitados confirmados','ausentes'=>'Reporte de invitados ausentes'];
+    $titles=['asistencia'=>'Reporte de asistencia por evento','confirmados'=>'Reporte de invitados confirmados','ausentes'=>!empty($event['report_session'])?'Confirmados sin entrada registrada en la sesión':'Reporte de invitados ausentes'];
     return ['title'=>$titles[$type],'filename'=>$type.'-'.$event['id'],'groupBy'=>'evento','event'=>$event,'columns'=>[['evento','Evento'],['fecha','Fecha'],['lugar','Lugar'],['cedula','Documento'],['nombre','Nombre'],['cargo','Cargo'],['institucion','Institucion'],['telefono','Teléfono'],['correo','Correo'],['tipo','Tipo'],['confirmacion','Confirmacion'],['llegada','Entrada'],['salida','Salida'],['esVisitante','Visitante externo']],'rows'=>$rows];
   }
   return null;
