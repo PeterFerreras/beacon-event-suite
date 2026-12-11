@@ -35,9 +35,9 @@ function build_report_xlsx(array $data): string {
     $last=report_xlsx_col(count($columns)-1);$lastRow=6+count($data['rows']);
     $rowXml='';
     $e=$data['event']??null;
-    $meta=['COSTA DEL FARO | Registro de Eventos y Visitas',(string)$data['title'],'Generado: '.date('Y-m-d H:i:s').'  |  Registros: '.count($data['rows']),$e?'Evento: '.($e['name']??''):'Historial general de visitantes',$e?'Fecha: '.($e['starts_on']??'').'  |  Lugar: '.($e['location']??''):''];
+    $meta=['COSTA DEL FARO | Registro de Eventos y Visitas',(string)$data['title'],'Generado: '.date('Y-m-d H:i:s').'  |  Registros: '.count($data['rows']),$e?'Evento: '.($e['name']??''):'Historial general de visitantes',$e?'Fecha: '.($e['report_scope']??$e['starts_on']??'').'  |  Lugar: '.($e['location']??'').(!empty($e['report_filter_label'])?'  |  '.$e['report_filter_label']:''):''];
     foreach($meta as $i=>$value){
-        $r=$i+1;$style=[1,2,3,4,4][$i];$height=[27,30,21,24,30][$i];
+        $r=$i+1;$style=[1,2,3,4,4][$i];$height=[27,30,21,24,48][$i];
         $rowXml.='<row r="'.$r.'" ht="'.$height.'" customHeight="1">';
         foreach($columns as $j=>$unused)$rowXml.=report_xlsx_cell(report_xlsx_col($j).$r,$j===0?$value:'',$style);
         $rowXml.='</row>';
