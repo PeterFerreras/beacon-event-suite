@@ -1,0 +1,50 @@
+name: Pruebas integración de prensa
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  migration:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: testpass
+          MYSQL_DATABASE: press_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -ptestpass"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    env:
+      MYSQL_PWD: testpass
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test migration and duplicate preservation
+        shell: bash
+        run: |
+          set -euo pipefail
+          db() { mysql -h 127.0.0.1 -u root press_test "$@"; }
+          db < backend/database/schema.sql
+          db <<'SQL'
+          INSERT INTO events(id,name,starts_on,ends_on,location,status) VALUES ('e1','Test','2026-12-11','2026-12-12','Test','activo'),('e2','Otro','2026-12-11','2026-12-12','Test','activo');
+          INSERT INTO guest_types(id,name) VALUES ('vip','VIP');
+          INSERT INTO guests(id,event_id,guest_type_id,name,document_id,confirmation,arrival_at) VALUES ('g1','e1','vip','Invitado original','001-1234567-8','aceptado','2026-12-11 10:00:00'),('g2','e2','vip','Otro evento','00212345678','pendiente',NULL);
+          INSERT INTO asistenciaPrensa(id,event_id,first_name,last_name,document_id,media_name,press_role,phone,email) VALUES ('pr1','e1','Ana','Prueba','00112345678','Medio','Reportero','8095550101','ana@example.test'),('pr2','e1','Luis','Prueba','00212345678','Medio','Reportero','8095550102','luis@example.test');
+          SQL
+          for i in 1 2; do
+            db < backend/database/2026-12-11-press-guest-integration.sql
+          done
+          test "$(db -N -B -e "SELECT COUNT(*) FROM guests")" = "3"
+          test "$(db -N -B -e "SELECT guest_id FROM press_guest_links WHERE press_id='pr1'")" = "g1"
+          test "$(db -N -B -e "SELECT guest_id FROM press_guest_links WHERE press_id='pr2'")" = "pr2"
+          test "$(db -N -B -e "SELECT CONCAT(guest_type_id,'|',arrival_at,'|',phone) FROM guests WHERE id='g1'")" = "vip|2026-12-11 10:00:00|8095550101"
+          test "$(db -N -B -e "SELECT t.name FROM guests g JOIN guest_types t ON t.id=g.guest_type_id WHERE g.id='pr2'")" = "Prensa"
+          db -e "DELETE FROM guests WHERE id='pr2'"
+          db < backend/database/2026-12-11-press-guest-integration.sql
+          test "$(db -N -B -e "SELECT COUNT(*) FROM guests WHERE id='pr2'")" = "0"
+          test "$(db -N -B -e "SELECT COUNT(*) FROM asistenciaPrensa")" = "2"
+          echo "Press migration tests passed."
