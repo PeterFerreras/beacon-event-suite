@@ -14,7 +14,7 @@ SELECT 'gt_press_integration','Prensa','#1d4ed8',100
 WHERE NOT EXISTS (SELECT 1 FROM guest_types WHERE name='Prensa');
 
 INSERT INTO guests (id,event_id,guest_type_id,name,document_id,position,institution,email,phone,confirmation,is_walk_in,created_at)
-SELECT p.id,p.event_id,t.id,CONCAT(p.first_name,' ',p.last_name),p.document_id,
+SELECT p.id,p.event_id,t.id,LEFT(CONCAT(p.first_name,' ',p.last_name),180),p.document_id,
        p.press_role,p.media_name,p.email,p.phone,'aceptado',0,p.created_at
 FROM asistenciaPrensa p
 JOIN guest_types t ON t.name='Prensa'
