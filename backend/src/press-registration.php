@@ -30,7 +30,7 @@ function public_press_registration(Database $db, string $eventId, bool $submit):
 
     $document = normalize_doc($values['cedula']);
     $phone = $values['telefono'];
-    if ($document === '' || !preg_match('/^[+() .0-9-]{7,50}$/D', $phone)
+    if (preg_match_all('/./us',$values['nombre'].' '.$values['apellido'])>180 || $document === '' || !preg_match('/^[+() .0-9-]{7,50}$/D', $phone)
         || strlen(preg_replace('/\D/', '', $phone)) < 7
         || !valid_email($values['correo'])
         || !in_array($values['cargo'], ['Reportero', 'Camarógrafo'], true)) {
