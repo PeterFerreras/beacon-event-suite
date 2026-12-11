@@ -3,6 +3,7 @@ SET FOREIGN_KEY_CHECKS = 0;
 DROP TABLE IF EXISTS party_admissions;
 DROP TABLE IF EXISTS party_invites;
 DROP TABLE IF EXISTS party_sessions;
+DROP TABLE IF EXISTS press_guest_links;
 DROP TABLE IF EXISTS asistenciaPrensa;
 DROP TABLE IF EXISTS auth_sessions; DROP TABLE IF EXISTS user_event_access; DROP TABLE IF EXISTS user_event_scope; DROP TABLE IF EXISTS user_permissions; DROP TABLE IF EXISTS attendance_logs; DROP TABLE IF EXISTS companions; DROP TABLE IF EXISTS visits; DROP TABLE IF EXISTS visitors; DROP TABLE IF EXISTS guests; DROP TABLE IF EXISTS event_sessions; DROP TABLE IF EXISTS events; DROP TABLE IF EXISTS guest_types; DROP TABLE IF EXISTS users; DROP TABLE IF EXISTS settings;
 SET FOREIGN_KEY_CHECKS = 1;
@@ -34,6 +35,14 @@ CREATE TABLE asistenciaPrensa (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uq_press_event_document (event_id, document_id),
     CONSTRAINT fk_press_event FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE press_guest_links (
+    press_id VARCHAR(40) PRIMARY KEY,
+    guest_id VARCHAR(40) NULL,
+    INDEX idx_press_guest (guest_id),
+    CONSTRAINT fk_press_link_registration FOREIGN KEY (press_id) REFERENCES asistenciaPrensa(id) ON DELETE CASCADE,
+    CONSTRAINT fk_press_link_guest FOREIGN KEY (guest_id) REFERENCES guests(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS mail_logs (
