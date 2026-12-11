@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { CalendarCheck, CheckCircle2, FileSpreadsheet, FileText, Users, XCircle } from "lucide-react";
+import { CalendarCheck, CheckCircle2, FileSpreadsheet, FileText, Users, XCircle, Newspaper } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,6 +19,7 @@ const reportes = [
   { key: "visitantes", label: "Visitantes", desc: "Historial completo de visitas registradas.", icon: Users },
   { key: "asistencia", label: "Asistencia por evento", desc: "Registro de asistencia del evento seleccionado.", icon: CalendarCheck },
   { key: "confirmados", label: "Confirmados", desc: "Invitados confirmados del evento seleccionado.", icon: CheckCircle2 },
+  { key: "prensa", label: "Personal de prensa", desc: "Listado exclusivo de prensa para entregar al equipo del evento.", icon: Newspaper },
   { key: "ausentes", label: "Ausentes", desc: "Invitados confirmados del evento seleccionado que no asistieron.", icon: XCircle },
 ];
 
@@ -68,7 +69,7 @@ function Reportes() {
           ) : !events.isPending && !events.data?.length ? (
             <p className="text-sm text-muted-foreground">No hay eventos disponibles.</p>
           ) : (
-            <p className="text-sm text-muted-foreground">La selección aplica a asistencia, confirmados y ausentes. Visitantes conserva su historial general.</p>
+            <p className="text-sm text-muted-foreground">La selección aplica a asistencia, confirmados, ausentes y prensa. Visitantes conserva su historial general.</p>
           )}
         </CardContent>
       </Card>
