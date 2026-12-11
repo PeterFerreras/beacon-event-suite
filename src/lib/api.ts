@@ -106,6 +106,7 @@ export type PressRegistrationForm = {
 export type GuestImportRow = {
   nombre: string;
   cedula: string;
+  telefono?: string;
   cargo?: string;
   institucion?: string;
   correo?: string;
