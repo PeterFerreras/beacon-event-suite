@@ -96,13 +96,13 @@ function party_configuration(Database $db, array $user): void {
             }
             $guestId = $matches[0] ?? new_id('g_');
             if (!$matches) {
-                $newGuests[] = [$guestId,$eventId,$type,$name,$document,'aceptado'];
+                $newGuests[] = [$guestId,$eventId,$type,$name,$document,'aceptado',$user['id'],$user['name']];
             } else {
                 $confirmedGuests[] = $guestId;
             }
             $invites[] = [$campaign,$document,$sessionId,$guestId];
         }
-        party_insert_batch($db, 'INSERT INTO guests (id,event_id,guest_type_id,name,document_id,confirmation) VALUES ', $newGuests);
+        party_insert_batch($db, 'INSERT INTO guests (id,event_id,guest_type_id,name,document_id,confirmation,registered_by_id,registered_by_name) VALUES ', $newGuests);
         foreach (array_chunk($confirmedGuests, 250) as $guestIds) {
             $db->execute("UPDATE guests SET confirmation='aceptado' WHERE id IN (".implode(',',array_fill(0,count($guestIds),'?')).')', $guestIds);
         }
@@ -165,8 +165,8 @@ function party_admit(Database $db, array $user, string $sessionId): void {
             if ((int)($error->errorInfo[1] ?? 0) !== 1062) throw $error;
             Response::error('Entrada ya registrada. No autorices otro ingreso.', 409, ['codigo'=>'entrada_duplicada']); return;
         }
-        $db->execute("INSERT INTO attendance_logs (id,guest_id,event_session_id,action,happened_at,attendance_date) VALUES (?,?,?,'entrada',?,?)",
-            [new_id('att_'),$invite['guest_id'],$sessionId,$time,$session['session_date']]);
+        $db->execute("INSERT INTO attendance_logs (id,guest_id,event_session_id,action,happened_at,attendance_date,registered_by_id,registered_by_name) VALUES (?,?,?,'entrada',?,?,?,?)",
+            [new_id('att_'),$invite['guest_id'],$sessionId,$time,$session['session_date'],$user['id'],$user['name']]);
         $db->execute('UPDATE guests SET arrival_at=? WHERE id=?', [$time,$invite['guest_id']]);
         $pdo->commit();
         Response::json(['codigo'=>'entrada_autorizada','nombre'=>$guest['name'],'entrada'=>$time]);

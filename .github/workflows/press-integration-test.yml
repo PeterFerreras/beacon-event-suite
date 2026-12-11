@@ -48,3 +48,10 @@ jobs:
           test "$(db -N -B -e "SELECT COUNT(*) FROM guests WHERE id='pr2'")" = "0"
           test "$(db -N -B -e "SELECT COUNT(*) FROM asistenciaPrensa")" = "2"
           echo "Press migration tests passed."
+          # Simulate the production schema immediately before the audit migration.
+          db -e "ALTER TABLE guests DROP COLUMN registered_by_id, DROP COLUMN registered_by_name; ALTER TABLE visits DROP COLUMN registered_by_id, DROP COLUMN registered_by_name; ALTER TABLE attendance_logs DROP COLUMN registered_by_id, DROP COLUMN registered_by_name;"
+          db -e "UPDATE guests SET registration_request_hash=REPEAT('a',64) WHERE id='g2'"
+          db < backend/database/2026-12-11-registration-audit.sql
+          test "$(db -N -B -e "SELECT registered_by_name FROM guests WHERE id='g2'")" = "Formulario público"
+          test "$(db -N -B -e "SELECT registered_by_name IS NULL FROM guests WHERE id='g1'")" = "1"
+          echo "Registration audit migration tests passed."

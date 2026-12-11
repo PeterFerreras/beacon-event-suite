@@ -87,15 +87,15 @@ function route(string $method, string $path, Database $db, array $mail): void { 
     if ($method === 'POST' && $path === '/api/events') { require_permission($user,'events.create'); create_event($db,$user); return; }
     if (preg_match('#^/api/events/([^/]+)$#',$path,$m) && $method==='GET') { require_any_permission($user,['events.view','guests.view','attendance.manage','labels.view']); require_event_access($user,$m[1]); $ev=event_by_id($db,$m[1]); $ev ? Response::json($ev) : Response::error('Evento no encontrado',404); return; }
     if (preg_match('#^/api/events/([^/]+)$#',$path,$m) && $method==='PATCH') { require_permission($user,'events.edit'); require_event_access($user,$m[1]); update_event($db,$m[1]); return; }
-    if (preg_match('#^/api/events/([^/]+)/guests/import$#',$path,$m) && $method==='POST') { require_permission($user,'guests.import'); require_event_access($user,$m[1]); import_guests($db,$m[1]); return; }
-    if (preg_match('#^/api/events/([^/]+)/guests$#',$path,$m)) { require_event_access($user,$m[1]); if ($method==='GET') { require_any_permission($user,['guests.view','attendance.manage','labels.view']); guests($db,$user,$m[1]); } elseif ($method==='POST') { require_permission($user,'guests.create'); create_guest($db,$m[1],false); } return; }
-    if (preg_match('#^/api/events/([^/]+)/walk-ins$#',$path,$m) && $method==='POST') { require_permission($user,'guests.create'); require_event_access($user,$m[1]); create_guest($db,$m[1],true); return; }
+    if (preg_match('#^/api/events/([^/]+)/guests/import$#',$path,$m) && $method==='POST') { require_permission($user,'guests.import'); require_event_access($user,$m[1]); import_guests($db,$m[1],$user); return; }
+    if (preg_match('#^/api/events/([^/]+)/guests$#',$path,$m)) { require_event_access($user,$m[1]); if ($method==='GET') { require_any_permission($user,['guests.view','attendance.manage','labels.view']); guests($db,$user,$m[1]); } elseif ($method==='POST') { require_permission($user,'guests.create'); create_guest($db,$m[1],false,$user); } return; }
+    if (preg_match('#^/api/events/([^/]+)/walk-ins$#',$path,$m) && $method==='POST') { require_permission($user,'guests.create'); require_event_access($user,$m[1]); create_guest($db,$m[1],true,$user); return; }
     if ($method==='GET' && $path==='/api/guests') { require_any_permission($user,['guests.view','attendance.manage','labels.view']); guests($db,$user,null); return; }
     if (preg_match('#^/api/guests/([^/]+)/confirmation$#',$path,$m) && $method==='PATCH') { require_permission($user,'guests.edit'); require_guest_event_access($db,$user,$m[1]); $c=str_input(request_json(),'confirmacion'); if(!in_array($c,['aceptado','tentativo','rechazado','pendiente'],true)){Response::error('Confirmacion invalida',422);return;} $db->execute('UPDATE guests SET confirmation=? WHERE id=?',[$c,$m[1]]); Response::json(['updated'=>true]); return; }
-    if (preg_match('#^/api/guests/([^/]+)/(check-in|check-out)$#',$path,$m) && $method==='POST') { require_permission($user,'attendance.manage'); require_guest_event_access($db,$user,$m[1]); check_guest($db,$m[1],$m[2]==='check-in'); return; }
+    if (preg_match('#^/api/guests/([^/]+)/(check-in|check-out)$#',$path,$m) && $method==='POST') { require_permission($user,'attendance.manage'); require_guest_event_access($db,$user,$m[1]); check_guest($db,$m[1],$m[2]==='check-in',$user); return; }
     if (preg_match('#^/api/guests/([^/]+)$#',$path,$m) && $method==='DELETE') { require_permission($user,'guests.delete'); require_guest_event_access($db,$user,$m[1]); $db->execute('DELETE FROM guests WHERE id=?',[$m[1]]); Response::json(['deleted'=>true]); return; }
     if ($method==='GET' && $path==='/api/visitors') { require_permission($user,'visitors.view'); visitors($db); return; }
-    if ($method==='POST' && $path==='/api/visitors') { require_permission($user,'visitors.register'); create_visit($db); return; }
+    if ($method==='POST' && $path==='/api/visitors') { require_permission($user,'visitors.register'); create_visit($db,$user); return; }
     if ($method==='GET' && $path==='/api/visitors/search') { require_permission($user,'visitors.view'); search_visitors($db); return; }
     if (preg_match('#^/api/visitors/([^/]+)/exit$#',$path,$m) && $method==='POST') { require_permission($user,'visitors.register'); close_visit($db,$m[1]); return; }
     if ($method==='GET' && $path==='/api/settings') { Response::json(settings($db)); return; }
@@ -133,7 +133,7 @@ function guests(Database $db,array $user,?string $eventId): void { $sql=guest_se
 }
 function require_guest_event_access(Database $db,array $user,string $guestId): void { $row=$db->one('SELECT event_id FROM guests WHERE id=?',[$guestId]); if(!$row){Response::error('Invitado no encontrado',404);exit;} require_event_access($user,$row['event_id']); }
 function guest_type_id(Database $db,string $name): string { $r=$db->one('SELECT id FROM guest_types WHERE name=?',[$name]); if($r)return $r['id']; $id=new_id('gt_'); $db->execute('INSERT INTO guest_types (id,name,color,sort_order) VALUES (?,?,?,?)',[$id,$name,'#1d4ed8',100]); return $id; }
-function create_guest(Database $db, string $eventId, bool $walkIn): void {
+function create_guest(Database $db, string $eventId, bool $walkIn,array $user): void {
     $d = request_json();
     $name = str_input($d,'nombre');
     $documentInput = str_input($d,'cedula','');
@@ -165,11 +165,11 @@ function create_guest(Database $db, string $eventId, bool $walkIn): void {
         $id = new_id($walkIn?'walk_':'g_');
         $type = str_input($d,'tipo',$walkIn?'Protocolo':'Estandar');
         $arrival = $walkIn ? event_time()->format('Y-m-d H:i:s') : str_input($d,'llegada');
-        $db->execute('INSERT INTO guests (id,event_id,guest_type_id,name,document_id,position,institution,email,phone,confirmation,arrival_at,is_walk_in) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-            [$id,$eventId,guest_type_id($db,$type),$name,$doc,str_input($d,'cargo',''),str_input($d,'institucion',''),$email,$phone === '' ? null : $phone,$confirmation,$arrival,$walkIn?1:0]);
+        $db->execute('INSERT INTO guests (id,event_id,guest_type_id,name,document_id,position,institution,email,phone,confirmation,arrival_at,is_walk_in,registered_by_id,registered_by_name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            [$id,$eventId,guest_type_id($db,$type),$name,$doc,str_input($d,'cargo',''),str_input($d,'institucion',''),$email,$phone === '' ? null : $phone,$confirmation,$arrival,$walkIn?1:0,$user['id'],$user['name']]);
         if ($walkIn) {
-            $db->execute("INSERT INTO attendance_logs (id,guest_id,action,happened_at,attendance_date) VALUES (?,?,'entrada',?,?)",
-                [new_id('att_'),$id,$arrival,$day ?? default_attendance_day($event, substr($arrival,0,10))]);
+            $db->execute("INSERT INTO attendance_logs (id,guest_id,action,happened_at,attendance_date,registered_by_id,registered_by_name) VALUES (?,?,'entrada',?,?,?,?)",
+                [new_id('att_'),$id,$arrival,$day ?? default_attendance_day($event, substr($arrival,0,10)),$user['id'],$user['name']]);
         }
         $db->pdo()->commit();
     } finally {
@@ -177,7 +177,7 @@ function create_guest(Database $db, string $eventId, bool $walkIn): void {
     }
     Response::json(guest_row($db->one(guest_select().' WHERE g.id=?',[$id])),201);
 }
-function import_guests(Database $db,string $eventId): void {
+function import_guests(Database $db,string $eventId,array $user): void {
     $event=event_by_id($db,$eventId);
     if(!$event){Response::error('Evento no encontrado',404);return;}
     if($event['estado']==='finalizado'){Response::error('No se pueden importar invitados a un evento finalizado',409);return;}
@@ -211,8 +211,8 @@ function import_guests(Database $db,string $eventId): void {
             $phone=str_input($row,'telefono','');
             if(strlen($phone)>50){$errors[]=['fila'=>$line,'error'=>'Teléfono demasiado largo'];continue;}
             $type=str_input($row,'tipo','Estandar')?:'Estandar';
-            $db->execute('INSERT INTO guests (id,event_id,guest_type_id,name,document_id,position,institution,email,phone,confirmation,is_walk_in) VALUES (?,?,?,?,?,?,?,?,?,?,0)',[
-                new_id('g_'),$eventId,guest_type_id($db,$type),$name,$doc,str_input($row,'cargo',''),str_input($row,'institucion',''),$email,$phone?:null,$confirmation
+            $db->execute('INSERT INTO guests (id,event_id,guest_type_id,name,document_id,position,institution,email,phone,confirmation,is_walk_in,registered_by_id,registered_by_name) VALUES (?,?,?,?,?,?,?,?,?,?,0,?,?)',[
+                new_id('g_'),$eventId,guest_type_id($db,$type),$name,$doc,str_input($row,'cargo',''),str_input($row,'institucion',''),$email,$phone?:null,$confirmation,$user['id'],$user['name']
             ]);
             $imported++;
         }
@@ -223,10 +223,10 @@ function import_guests(Database $db,string $eventId): void {
     }
     Response::json(['importados'=>$imported,'omitidos'=>count($errors),'errores'=>$errors],$imported?201:200);
 }
-function visitor_select(): string { return 'SELECT v.*,vs.id visit_id,vs.area,vs.reason,vs.entry_at,vs.exit_at,(SELECT COUNT(*) FROM companions c WHERE c.visit_id=vs.id) companions_count FROM visits vs JOIN visitors v ON v.id=vs.visitor_id'; }
+function visitor_select(): string { return 'SELECT v.*,vs.id visit_id,vs.area,vs.reason,vs.entry_at,vs.exit_at,vs.registered_by_name,(SELECT COUNT(*) FROM companions c WHERE c.visit_id=vs.id) companions_count FROM visits vs JOIN visitors v ON v.id=vs.visitor_id'; }
 function visitors(Database $db): void { $s=$_GET['status']??'todos'; $where=$s==='dentro'?' WHERE vs.exit_at IS NULL':($s==='fuera'?' WHERE vs.exit_at IS NOT NULL':''); Response::json(array_map('visitor_row',$db->all(visitor_select().$where.' ORDER BY vs.entry_at DESC'))); }
 function search_visitors(Database $db): void { $q='%'.trim((string)($_GET['q']??'')).'%'; Response::json($db->all('SELECT id AS visit_id,id,document_id AS cedula,document_id,name AS nombre,name,position AS cargo,position,institution AS institucion,institution,phone AS telefono,phone,email AS correo,email,photo_url AS foto,photo_url,"" AS area,"" AS reason,"" AS entry_at,NULL AS exit_at,0 AS companions_count FROM visitors WHERE document_id LIKE ? OR name LIKE ? OR institution LIKE ? ORDER BY name LIMIT 10',[$q,$q,$q])); }
-function create_visit(Database $db): void { $d=request_json(); $name=str_input($d,'nombre'); $doc=normalize_doc(str_input($d,'cedula','')); $email=str_input($d,'correo',''); if(!$name||!$doc){Response::error('Cedula y nombre son obligatorios',422);return;} if($email&&!valid_email($email)){Response::error('El correo del visitante no es valido',422);return;} $open=$db->one('SELECT vs.id FROM visits vs JOIN visitors v ON v.id=vs.visitor_id WHERE v.document_id=? AND vs.exit_at IS NULL',[$doc]); if($open){Response::error('Este visitante ya tiene una entrada activa. Registre su salida antes de crear otra visita.',409);return;} $db->pdo()->beginTransaction(); $ex=$db->one('SELECT id FROM visitors WHERE document_id=?',[$doc]); $visitorId=$ex['id']??new_id('v_'); if($ex)$db->execute('UPDATE visitors SET name=?,position=?,institution=?,phone=?,email=? WHERE id=?',[$name,str_input($d,'cargo',''),str_input($d,'institucion',''),str_input($d,'telefono',''),$email,$visitorId]); else $db->execute('INSERT INTO visitors (id,document_id,name,position,institution,phone,email,photo_url) VALUES (?,?,?,?,?,?,?,?)',[$visitorId,$doc,$name,str_input($d,'cargo',''),str_input($d,'institucion',''),str_input($d,'telefono',''),$email,str_input($d,'foto')]); $visitId=new_id('vis_'); $db->execute('INSERT INTO visits (id,visitor_id,area,reason,entry_at) VALUES (?,?,?,?,?)',[$visitId,$visitorId,str_input($d,'area',''),str_input($d,'motivo',''),now_sql()]); foreach(($d['acompanantes']??[]) as $c) if(is_array($c)&&trim((string)($c['nombre']??''))!=='') $db->execute('INSERT INTO companions (id,visit_id,name,document_id) VALUES (?,?,?,?)',[new_id('cmp_'),$visitId,trim((string)$c['nombre']),normalize_doc((string)($c['cedula']??''))]); $db->pdo()->commit(); Response::json(visitor_row($db->one(visitor_select().' WHERE vs.id=?',[$visitId])),201); }
+function create_visit(Database $db,array $user): void { $d=request_json(); $name=str_input($d,'nombre'); $doc=normalize_doc(str_input($d,'cedula','')); $email=str_input($d,'correo',''); if(!$name||!$doc){Response::error('Cedula y nombre son obligatorios',422);return;} if($email&&!valid_email($email)){Response::error('El correo del visitante no es valido',422);return;} $open=$db->one('SELECT vs.id FROM visits vs JOIN visitors v ON v.id=vs.visitor_id WHERE v.document_id=? AND vs.exit_at IS NULL',[$doc]); if($open){Response::error('Este visitante ya tiene una entrada activa. Registre su salida antes de crear otra visita.',409);return;} $db->pdo()->beginTransaction(); $ex=$db->one('SELECT id FROM visitors WHERE document_id=?',[$doc]); $visitorId=$ex['id']??new_id('v_'); if($ex)$db->execute('UPDATE visitors SET name=?,position=?,institution=?,phone=?,email=? WHERE id=?',[$name,str_input($d,'cargo',''),str_input($d,'institucion',''),str_input($d,'telefono',''),$email,$visitorId]); else $db->execute('INSERT INTO visitors (id,document_id,name,position,institution,phone,email,photo_url) VALUES (?,?,?,?,?,?,?,?)',[$visitorId,$doc,$name,str_input($d,'cargo',''),str_input($d,'institucion',''),str_input($d,'telefono',''),$email,str_input($d,'foto')]); $visitId=new_id('vis_'); $db->execute('INSERT INTO visits (id,visitor_id,area,reason,entry_at,registered_by_id,registered_by_name) VALUES (?,?,?,?,?,?,?)',[$visitId,$visitorId,str_input($d,'area',''),str_input($d,'motivo',''),now_sql(),$user['id'],$user['name']]); foreach(($d['acompanantes']??[]) as $c) if(is_array($c)&&trim((string)($c['nombre']??''))!=='') $db->execute('INSERT INTO companions (id,visit_id,name,document_id) VALUES (?,?,?,?)',[new_id('cmp_'),$visitId,trim((string)$c['nombre']),normalize_doc((string)($c['cedula']??''))]); $db->pdo()->commit(); Response::json(visitor_row($db->one(visitor_select().' WHERE vs.id=?',[$visitId])),201); }
 function close_visit(Database $db,string $id): void { $visit=$db->one('SELECT id,exit_at FROM visits WHERE id=?',[$id]); if(!$visit){Response::error('Visita no encontrada',404);return;} if($visit['exit_at']){Response::error('Esta visita ya tiene salida registrada',409);return;} $db->execute('UPDATE visits SET exit_at=? WHERE id=?',[now_sql(),$id]); Response::json(['updated'=>true]); }
 function dashboard(Database $db,array $user): void { $today=event_today();$restricted=$user['role']!==ROLE_ADMIN&&empty($user['all_events']);$eventIds=$user['event_ids']??[];$eventFilter=$restricted?' AND '.($eventIds?'id IN ('.implode(',',array_fill(0,count($eventIds),'?')).')':'1=0'):'';$guestFilter=$restricted?' AND '.($eventIds?'event_id IN ('.implode(',',array_fill(0,count($eventIds),'?')).')':'1=0'):'';$eventStats=['eventosActivos'=>(int)$db->one("SELECT COUNT(*) c FROM events WHERE status='activo'".$eventFilter,$eventIds)['c'],'invitadosConfirmados'=>(int)$db->one("SELECT COUNT(*) c FROM guests WHERE confirmation='aceptado'".$guestFilter,$eventIds)['c'],'presentesHoy'=>(int)$db->one("SELECT COUNT(*) c FROM guests g WHERE ((DATE(g.arrival_at)=? AND NOT EXISTS (SELECT 1 FROM attendance_logs a WHERE a.guest_id=g.id AND a.action='entrada' AND a.happened_at=g.arrival_at)) OR EXISTS (SELECT 1 FROM attendance_logs a LEFT JOIN event_sessions s ON s.id=a.event_session_id AND s.event_id=g.event_id WHERE a.guest_id=g.id AND a.action='entrada' AND ".attendance_day_sql()."=?))".$guestFilter,array_merge([$today,$today],$eventIds))['c'],'proximosEventos'=>(int)$db->one("SELECT COUNT(*) c FROM events WHERE status<>'finalizado' AND ends_on>=?".$eventFilter,array_merge([$today],$eventIds))['c']];$visitorStats=['visitantesHoy'=>has_permission($user,'visitors.view')?(int)$db->one('SELECT COUNT(*) c FROM visits WHERE DATE(entry_at)=?',[$today])['c']:0,'visitantesDentro'=>has_permission($user,'visitors.view')?(int)$db->one('SELECT COUNT(*) c FROM visits WHERE exit_at IS NULL')['c']:0];if(!has_permission($user,'events.view'))$eventStats=['eventosActivos'=>0,'invitadosConfirmados'=>0,'presentesHoy'=>0,'proximosEventos'=>0];Response::json(array_merge($visitorStats,$eventStats)); }
 function admin_user_row(Database $db,array $row): array { $user=enrich_user_access($db,['id'=>$row['id'],'name'=>$row['nombre'],'email'=>$row['correo'],'role'=>$row['rol']]); return $row+['permisos'=>array_values($user['permissions']??[]),'accesoTodosEventos'=>$user['role']===ROLE_ADMIN||!empty($user['all_events']),'eventoIds'=>array_values($user['event_ids']??[])]; }
@@ -328,6 +328,9 @@ function report(Database $db,string $type,array $user): void {
 function report_scope_rows(Database $db,array $rows,array $event): array {
   if(!empty($event['report_session']))return guests_for_session($db,$rows,$event['id'],$event['report_session']);
   if(!empty($event['report_day']))return guests_for_day($db,$rows,$event['id'],$event['report_day']);
+  $logs=$db->all("SELECT a.guest_id,a.registered_by_name FROM attendance_logs a JOIN guests g ON g.id=a.guest_id WHERE g.event_id=? AND a.action='entrada' AND a.happened_at=g.arrival_at ORDER BY a.id",[$event['id']]);
+  $operators=[];foreach($logs as $log){if(!array_key_exists($log['guest_id'],$operators))$operators[$log['guest_id']]=$log['registered_by_name'];}
+  foreach($rows as &$row)$row['entry_operator_name']=$operators[$row['id']]??null;unset($row);
   return $rows;
 }
 function report_search_text(mixed $v): string {
@@ -354,17 +357,23 @@ function report_filter_rows(array $rows,array $event): array {
     return $doc!==''&&(str_contains(preg_replace('/[^a-z0-9]/','',report_search_text($r['cedula']??'')),$doc)||str_contains(preg_replace('/[^a-z0-9]/','',report_search_text($r['telefono']??'')),$doc));
   }));
 }
+function report_registration_label(array $r): string {
+  return trim((string)($r['registered_by_name']??''))?:'Sin información';
+}
+function report_entry_operator_label(array $r): string {
+  return empty($r['arrival_at'])?'':(trim((string)($r['entry_operator_name']??''))?:'Sin información');
+}
 function report_dataset(Database $db,string $type,?array $event): ?array {
   if($type==='visitantes'){
-    $rows=array_map('visitor_row',$db->all(visitor_select().' ORDER BY vs.entry_at DESC'));
-    $columns=[['cedula','Documento'],['nombre','Nombre'],['cargo','Cargo'],['institucion','Institucion'],['area','Area'],['telefono','Telefono'],['correo','Correo'],['motivo','Motivo'],['entrada','Entrada'],['salida','Salida'],['status','Estado'],['acompanantes','Acompanantes']];
+    $rows=array_map(fn($r)=>['registradoPor'=>report_registration_label($r)]+visitor_row($r),$db->all(visitor_select().' ORDER BY vs.entry_at DESC'));
+    $columns=[['cedula','Documento'],['nombre','Nombre'],['cargo','Cargo'],['institucion','Institucion'],['area','Area'],['telefono','Telefono'],['correo','Correo'],['motivo','Motivo'],['entrada','Entrada'],['salida','Salida'],['status','Estado'],['acompanantes','Acompanantes'],['registradoPor','Registrado por']];
     return ['title'=>'Reporte de visitantes','filename'=>$type,'columns'=>$columns,'rows'=>$rows];
   }
   if(in_array($type,['asistencia','confirmados','ausentes','prensa'],true)){
     if(!$event)return null;
     if($type==='prensa'){
       $sql="SELECT g.*,gt.name AS type_name, e.name AS event_name,e.starts_on AS event_date,e.location AS event_location,
-        COALESCE(p.press_role,g.position) AS press_role,COALESCE(p.media_name,g.institution) AS press_media,
+        p.id AS press_registration_id,COALESCE(p.press_role,g.position) AS press_role,COALESCE(p.media_name,g.institution) AS press_media,
         COALESCE(NULLIF(p.phone,''),g.phone) AS press_phone, ".attendance_legacy_columns()."
         FROM guests g JOIN guest_types gt ON gt.id=g.guest_type_id JOIN events e ON e.id=g.event_id
         LEFT JOIN asistenciaPrensa p ON p.id=(SELECT MIN(pl.press_id) FROM press_guest_links pl WHERE pl.guest_id=g.id)
@@ -372,22 +381,23 @@ function report_dataset(Database $db,string $type,?array $event): ?array {
       $rows=array_map(function($r){
         return ['evento'=>$r['event_name'],'fecha'=>$r['event_date'],'lugar'=>$r['event_location'],
           'funcionPrensa'=>$r['press_role'],'medioPrensa'=>$r['press_media'],'telefono'=>$r['press_phone'],'esPrensa'=>true,
+          'registradoPor'=>!empty($r['press_registration_id'])?'Formulario de prensa':report_registration_label($r),'entradaPor'=>report_entry_operator_label($r),
           'estadoPrensa'=>$r['confirmation']==='rechazado'?'Rechazado':($r['arrival_at']?($r['departure_at']?'Salida registrada':'Presente'):($r['confirmation']==='aceptado'?'Registrado':ucfirst($r['confirmation'])))]
           +guest_row($r);
       },report_scope_rows($db,$db->all($sql,[$event['id']]),$event));
       $rows=report_filter_rows($rows,$event);
       return ['title'=>'Listado de personal de prensa','filename'=>'prensa-'.$event['id'],'groupBy'=>'evento','event'=>$event,'columns'=>[
-        ['evento','Evento'],['fecha','Fecha'],['lugar','Lugar'],['cedula','Documento'],['nombre','Nombre'],['funcionPrensa','Función'],['medioPrensa','Medio de comunicación'],['telefono','Teléfono'],['estadoPrensa','Estado'],['llegada','Entrada'],['salida','Salida']],'rows'=>$rows];
+        ['evento','Evento'],['fecha','Fecha'],['lugar','Lugar'],['cedula','Documento'],['nombre','Nombre'],['funcionPrensa','Función'],['medioPrensa','Medio de comunicación'],['telefono','Teléfono'],['estadoPrensa','Estado'],['llegada','Entrada'],['salida','Salida'],['registradoPor','Registrado por'],['entradaPor','Entrada registrada por']],'rows'=>$rows];
     }
     $sql='SELECT g.*,gt.name AS type_name,EXISTS (SELECT 1 FROM press_guest_links pl WHERE pl.guest_id=g.id) AS is_press,e.name AS event_name,e.starts_on AS event_date,e.location AS event_location,'.attendance_legacy_columns().' FROM guests g JOIN guest_types gt ON gt.id=g.guest_type_id JOIN events e ON e.id=g.event_id WHERE g.event_id=? ORDER BY g.name,g.id';
     $params=[$event['id']];
-    $rows=array_map(fn($r)=>['evento'=>$r['event_name'],'fecha'=>$r['event_date'],'lugar'=>$r['event_location']]+guest_row($r),report_scope_rows($db,$db->all($sql,$params),$event));
+    $rows=array_map(fn($r)=>['evento'=>$r['event_name'],'fecha'=>$r['event_date'],'lugar'=>$r['event_location'],'registradoPor'=>report_registration_label($r),'entradaPor'=>report_entry_operator_label($r)]+guest_row($r),report_scope_rows($db,$db->all($sql,$params),$event));
     $rows=report_filter_rows($rows,$event);
     foreach($rows as &$row){if(!empty($row['esPrensa'])&&strcasecmp($row['tipo'],'Prensa')!==0)$row['tipo'].=' / Prensa';}unset($row);
     if($type==='confirmados')$rows=array_values(array_filter($rows,fn($i)=>$i['confirmacion']==='aceptado'));
     if($type==='ausentes')$rows=array_values(array_filter($rows,fn($i)=>$i['confirmacion']==='aceptado'&&!$i['llegada']));
     $titles=['asistencia'=>'Reporte de asistencia por evento','confirmados'=>'Reporte de invitados confirmados','ausentes'=>!empty($event['report_session'])?'Confirmados sin entrada registrada en la sesión':'Reporte de invitados ausentes'];
-    return ['title'=>$titles[$type],'filename'=>$type.'-'.$event['id'],'groupBy'=>'evento','event'=>$event,'columns'=>[['evento','Evento'],['fecha','Fecha'],['lugar','Lugar'],['cedula','Documento'],['nombre','Nombre'],['cargo','Cargo'],['institucion','Institucion'],['telefono','Teléfono'],['correo','Correo'],['tipo','Tipo'],['confirmacion','Confirmacion'],['llegada','Entrada'],['salida','Salida'],['esVisitante','Visitante externo']],'rows'=>$rows];
+    return ['title'=>$titles[$type],'filename'=>$type.'-'.$event['id'],'groupBy'=>'evento','event'=>$event,'columns'=>[['evento','Evento'],['fecha','Fecha'],['lugar','Lugar'],['cedula','Documento'],['nombre','Nombre'],['cargo','Cargo'],['institucion','Institucion'],['telefono','Teléfono'],['correo','Correo'],['tipo','Tipo'],['confirmacion','Confirmacion'],['llegada','Entrada'],['salida','Salida'],['esVisitante','Visitante externo'],['registradoPor','Registrado por'],['entradaPor','Entrada registrada por']],'rows'=>$rows];
   }
   return null;
 }
@@ -526,6 +536,7 @@ function report_pdf_layout(array $data): array {
   $labels=['cedula'=>'Documento','nombre'=>'Nombre completo','institucion'=>'Institución','area'=>'Área','telefono'=>'Teléfono','confirmacion'=>'Confirmación','esVisitante'=>'Externo','acompanantes'=>'Acompañantes'];
   $weights=$grouped?[22,65,95,49,92,65,100,44,59,55,55,43]:[22,64,94,51,70,46,62,96,78,60,60,34,36];
   if(str_starts_with((string)$data['filename'],'prensa-'))$weights=[26,77,133,85,148,83,76,58,58];
+  foreach($columns as $col){if(in_array($col[0],['registradoPor','entradaPor'],true))$weights[]=82;}
   if(count($weights)!==count($columns))$weights=array_fill(0,count($columns),1);
   $total=array_sum($weights);$widths=[];$used=0;
   foreach($weights as $i=>$weight){$w=$i===count($weights)-1?744-$used:round(744*$weight/$total,2);$widths[]=$w;$used+=$w;}
