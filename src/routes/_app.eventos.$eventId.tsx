@@ -351,11 +351,8 @@ function EventDetail() {
         telefono: "",
       };
       setVisitorForm(nextVisitor);
-      if (qrNombre && qrCedula) await createWalkIn.mutateAsync(nextVisitor);
-      else {
-        setVisitorOpen(true);
-        toast.info("QR nuevo detectado. Revise los datos para registrarlo como visitante.");
-      }
+      setVisitorOpen(true);
+      toast.info("QR nuevo detectado. Completa el teléfono para registrar al visitante.");
       return true;
     }
 
@@ -413,6 +410,10 @@ function EventDetail() {
     }
     if (!visitorForm.nombre.trim()) {
       toast.error("El nombre es obligatorio");
+      return;
+    }
+    if (!visitorForm.telefono.trim()) {
+      toast.error("El teléfono es obligatorio");
       return;
     }
     createWalkIn.mutate(visitorForm);
@@ -818,13 +819,14 @@ function EventDetail() {
               />
             </div>
             <div>
-              <Label htmlFor="walk-in-phone">Número de teléfono</Label>
+              <Label htmlFor="walk-in-phone">Número de teléfono (obligatorio)</Label>
               <Input
                 id="walk-in-phone"
                 type="tel"
                 autoComplete="tel"
                 maxLength={50}
                 value={visitorForm.telefono}
+                required
                 onChange={(inputEvent) => setVisitorField("telefono", inputEvent.target.value)}
                 className="mt-1.5"
               />
