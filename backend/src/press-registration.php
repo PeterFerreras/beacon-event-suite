@@ -3,6 +3,10 @@ declare(strict_types=1);
 
 function public_press_registration(Database $db, string $eventId, bool $submit): void {
     header('Cache-Control: no-store');
+    if ($eventId !== 'ev_abeac8ca6f92a44d') {
+        Response::error('La acreditación de prensa no está disponible.', 404);
+        return;
+    }
     $today = event_today();
     $available = "id=? AND status<>'finalizado' AND ends_on>=?";
     $event = $db->one("SELECT name FROM events WHERE $available", [$eventId, $today]);

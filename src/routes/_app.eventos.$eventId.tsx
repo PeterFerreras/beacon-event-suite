@@ -1,3 +1,4 @@
+import { ciamiEventId } from "@/lib/registration-appearance";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -108,8 +109,10 @@ function EventDetail() {
   const scannedPass =
     passScan?.guest.eventoId === eventId && passScan.day === day ? passScan.guest : null;
   const attendeesQuery = useQuery({
-    queryKey: ["guests", eventId, day, "prensa"],
-    queryFn: () => apiClient.guestsWithPress(eventId, day),
+    queryKey: ["guests", eventId, day, eventId === ciamiEventId ? "prensa" : "invitados"],
+    queryFn: () => eventId === ciamiEventId
+      ? apiClient.guestsWithPress(eventId, day)
+      : apiClient.guests(eventId, day),
     enabled: !!event,
   });
 
@@ -441,8 +444,10 @@ function EventDetail() {
           >
             <UserPlus className="mr-2 h-4 w-4" /> Registrar visitante
           </Button>
-          {can("events.edit") && <EventRegistrationSettings key={event.id} event={event} />}
-          {!finalized && (
+          {can("events.edit") && (event.id === ciamiEventId || event.registro?.habilitado) && (
+            <EventRegistrationSettings key={event.id} event={event} />
+          )}
+          {!finalized && event.id === ciamiEventId && (
             <Button variant="outline" asChild>
               <Link
                 to="/prensa/$eventId"

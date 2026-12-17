@@ -9,6 +9,7 @@ export const registrationColors: Required<RegistrationColors> = {
   datos: "#ffffff",
 };
 
+export const ciamiEventId = "ev_abeac8ca6f92a44d";
 export const legacyRegistrationPoster = "/ciami-2026.png";
 export const maxRegistrationImages = 5;
 export const maxRegistrationImageLength = 360_000;

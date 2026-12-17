@@ -19,6 +19,7 @@ import { Label } from "@/components/ui/label";
 import { apiClient, type EventItem } from "@/lib/api";
 import { confirmationEmail } from "@/lib/confirmation-email";
 import {
+  ciamiEventId,
   legacyRegistrationPoster,
   maxRegistrationImages,
   prepareRegistrationImage,
@@ -53,7 +54,7 @@ function SettingsForm({ event, close }: { event: EventItem; close: () => void })
   const [previewIndex, setPreviewIndex] = useState(0);
   const [emailImageSelection, setEmailImageSelection] = useState<number | null>(null);
   const [images, setImages] = useState(
-    event.registro?.imagenes ?? (event.registro ? [legacyRegistrationPoster] : []),
+    event.registro?.imagenes ?? (event.id === ciamiEventId && event.registro ? [legacyRegistrationPoster] : []),
   );
   const [preparingImages, setPreparingImages] = useState(false);
   const [imageError, setImageError] = useState("");

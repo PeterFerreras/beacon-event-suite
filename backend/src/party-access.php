@@ -176,6 +176,10 @@ function party_admit(Database $db, array $user, string $sessionId): void {
 }
 
 function party_route(Database $db, array $user, string $method, string $path): bool {
+    if (str_starts_with($path, '/api/event-access/')) {
+        require_once __DIR__.'/event-access.php';
+        return event_access_route($db, $user, $method, $path);
+    }
     if ($path !== '/api/party-access' && !str_starts_with($path, '/api/party-access/')) return false;
     header('Cache-Control: no-store');
     if ($path === '/api/party-access' && $method === 'POST') { party_configuration($db,$user); return true; }

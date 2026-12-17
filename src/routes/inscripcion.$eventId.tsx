@@ -12,6 +12,7 @@ import { apiClient, type RegistrationForm } from "@/lib/api";
 import { DOMINICAN_LOCATIONS } from "@/lib/dominican-locations";
 import {
   registrationTheme,
+  ciamiEventId,
   legacyRegistrationPoster,
   registrationColors,
 } from "@/lib/registration-appearance";
@@ -277,7 +278,7 @@ function Registration({ eventId }: { eventId: string }) {
 
   const data = registration.data;
   const colors = data?.registro.colores ?? registrationColors;
-  const images = data ? (data.registro.imagenes ?? [legacyRegistrationPoster]) : [];
+  const images = data ? (data.registro.imagenes ?? (eventId === ciamiEventId ? [legacyRegistrationPoster] : [])) : [];
   const appearance = registrationTheme(colors);
   const showInstitutionLogos = data?.registro.mostrarLogosInstitucionales ?? true;
   return (

@@ -28,7 +28,7 @@ function registration_confirmation_message(array $event, array $options, array $
 
     $poster = '';
     $inlineImage = null;
-    $images = $options['imagenes'] ?? ['/ciami-2026.png'];
+    $images = $options['imagenes'] ?? (($event['id'] ?? null) === 'ev_abeac8ca6f92a44d' ? ['/ciami-2026.png'] : []);
     if ($images) {
         $image = $images[array_rand($images)];
         $src = $baseUrl . '/ciami-2026.png';
