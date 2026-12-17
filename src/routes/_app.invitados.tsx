@@ -7,7 +7,7 @@ import {
   FileSpreadsheet,
   Loader2,
   LogIn,
-  Mail,
+  LogOut,
   Plus,
   Printer,
   RefreshCw,
@@ -70,12 +70,13 @@ const emptyGuestForm = {
   cargo: "",
   institucion: "",
   correo: "",
+  telefono: "",
   tipo: "Estandar",
   confirmacion: "pendiente" as GuestConfirmation,
 };
 const GUESTS_PER_PAGE = 50;
 
-const importableFields = ["nombre", "cedula", "cargo", "institucion", "correo", "tipo", "confirmacion"] as const;
+const importableFields = ["nombre", "cedula", "cargo", "institucion", "telefono", "correo", "tipo", "confirmacion"] as const;
 type ImportableField = (typeof importableFields)[number];
 
 type ImportPreview = {
@@ -90,6 +91,7 @@ const headerAliases: Record<ImportableField, string[]> = {
   cedula: ["cedula", "cedula documento", "documento", "identificacion", "identidad", "dni"],
   cargo: ["cargo", "puesto", "posicion", "funcion"],
   institucion: ["institucion", "institucion empresa", "empresa", "entidad", "organizacion"],
+  telefono: ["telefono", "tel", "celular", "movil", "contacto"],
   correo: ["correo", "email", "e mail", "correo electronico"],
   tipo: ["tipo", "categoria", "tipo invitado"],
   confirmacion: ["confirmacion", "estado", "estatus"],
@@ -178,6 +180,11 @@ function Invitados() {
   const { data: events = [] } = useQuery({ queryKey: ["events"], queryFn: apiClient.events });
   const [evId, setEvId] = useState("");
   const [q, setQ] = useState("");
+  const [typeFilter, setTypeFilter] = useState("todos");
+  const [date, setDate] = useState("");
+  const [confirmationFilter, setConfirmationFilter] = useState("all");
+  const [attendanceFilter, setAttendanceFilter] = useState("all");
+  const [exporting, setExporting] = useState(false);
   const [badge, setBadge] = useState<BadgeData | null>(null);
   const [badgeOpen, setBadgeOpen] = useState(false);
   const [guestOpen, setGuestOpen] = useState(false);
@@ -191,12 +198,12 @@ function Invitados() {
   const [buscandoPadron, setBuscandoPadron] = useState(false);
   const [page, setPage] = useState(1);
   const ev = events.find((e) => e.id === evId);
-  const day = eventDay(ev);
+  const day = eventDay(ev, date);
   const importEvent = events.find((e) => e.id === importEventId);
 
   const { data: guestList = [], isLoading, isFetching, error: guestError, refetch } = useQuery({
-    queryKey: ["guests", evId, day, "prensa"],
-    queryFn: () => apiClient.guestsWithPress(evId, day),
+    queryKey: ["guests", evId, day],
+    queryFn: () => apiClient.guests(evId, day),
     enabled: !!evId,
     refetchInterval: 15_000,
     refetchOnWindowFocus: true,
@@ -267,9 +274,28 @@ function Invitados() {
     onError: (error) => toast.error(error.message),
   });
 
+  const typeOptions = useMemo(() => Array.from(new Set(guestList.map(g => g.tipo))).filter(Boolean).sort(), [guestList]);
   const list = useMemo(() => {
-    return guestList.filter(guest => matchesGuestSearch(guest, q));
-  }, [guestList, q]);
+    return guestList.filter(guest => matchesGuestSearch(guest, q) &&
+      (typeFilter === "todos" || (typeFilter === "Prensa" ? guest.esPrensa || guest.tipo === "Prensa" : guest.tipo === typeFilter)) &&
+      (confirmationFilter === "all" || guest.confirmacion === confirmationFilter) &&
+      (attendanceFilter === "all" || (attendanceFilter === "presente" && !!guest.llegada && !guest.salida) || (attendanceFilter === "asistio" && !!guest.llegada) || (attendanceFilter === "salida" && !!guest.salida) || (attendanceFilter === "sin_entrada" && !guest.llegada)));
+  }, [guestList, q, typeFilter, confirmationFilter, attendanceFilter]);
+  const checkOut = useMutation({
+    mutationFn: (id: string) => apiClient.checkOutGuest(id, undefined, day),
+    onSuccess: () => { invalidateGuests(); toast.success("Salida registrada"); },
+    onError: (error) => toast.error(error.message),
+  });
+  useEffect(() => { setTypeFilter("todos"); setDate(""); setConfirmationFilter("all"); setAttendanceFilter("all"); }, [evId]);
+  async function exportList(format: "pdf" | "xlsx") {
+    if (!evId || !can("reports.view")) return;
+    setExporting(true);
+    try {
+      await apiClient.downloadReport("asistencia", format, evId, {dia: day, categoria: typeFilter === "todos" ? "" : typeFilter, confirmacion: confirmationFilter === "all" ? "" : confirmationFilter, asistencia: attendanceFilter === "all" ? "" : attendanceFilter, q});
+      toast.success("Listado generado");
+    } catch (error) { toast.error(error instanceof Error ? error.message : "No se pudo generar el listado"); }
+    finally { setExporting(false); }
+  }
   const totalPages = Math.max(1, Math.ceil(list.length / GUESTS_PER_PAGE));
   const pagedList = useMemo(
     () => list.slice((page - 1) * GUESTS_PER_PAGE, page * GUESTS_PER_PAGE),
@@ -278,16 +304,12 @@ function Invitados() {
 
   useEffect(() => {
     setPage(1);
-  }, [evId, q]);
+  }, [evId, day, q, typeFilter, confirmationFilter, attendanceFilter]);
 
   useEffect(() => {
     if (page > totalPages) setPage(totalPages);
   }, [page, totalPages]);
 
-  const sendInvitation = (id?: string) =>
-    toast.success(
-      id ? "Cita enviada por correo" : `Citas enviadas por correo: ${list.length} invitados`,
-    );
 
   function setGuestField(field: keyof typeof guestForm, value: string) {
     setGuestForm((current) => ({ ...current, [field]: value }));
@@ -399,9 +421,6 @@ function Invitados() {
             >
               <Upload className="mr-2 h-4 w-4" /> Importar
             </Button>
-            {/* <Button variant="outline" onClick={() => sendInvitation()}>
-              <Send className="mr-2 h-4 w-4" /> Enviar citas
-            </Button> */}
             <Button
               className="bg-accent text-accent-foreground hover:opacity-90"
               onClick={() => setGuestOpen(true)}
@@ -415,7 +434,7 @@ function Invitados() {
 
       <Card className="overflow-hidden border-t-2 border-t-primary">
         <CardContent className="p-4 sm:p-5">
-          <div className="mb-4 grid gap-3 sm:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
+          <div className="mb-4 grid gap-3 sm:grid-cols-[minmax(0,280px)_minmax(0,1fr)_minmax(0,180px)]">
             <Select value={evId} onValueChange={setEvId}>
               <SelectTrigger>
                 <SelectValue placeholder="Seleccione evento" />
@@ -433,12 +452,30 @@ function Invitados() {
               <Input
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
-                placeholder="Buscar invitado..."
+                maxLength={120}
+                placeholder="Buscar por nombre, documento o teléfono..."
                 className="pl-9"
               />
             </div>
+            <Select value={typeFilter} onValueChange={setTypeFilter}>
+              <SelectTrigger aria-label="Filtrar por tipo de invitado"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="todos">Todos los tipos</SelectItem>
+                <SelectItem value="Prensa">Prensa</SelectItem>
+                {typeOptions.filter(type => type !== "Prensa").map(type => <SelectItem key={type} value={type}>{type}</SelectItem>)}
+              </SelectContent>
+            </Select>
           </div>
 
+          <div className="mb-4 grid gap-3 sm:grid-cols-3">
+            <div className="space-y-1"><Label htmlFor="guest-day">Día del evento</Label><Input id="guest-day" type="date" min={ev?.fechaInicio} max={ev?.fechaFin} value={ev ? day : ""} disabled={!ev} onChange={e=>setDate(e.target.value)}/></div>
+            <div className="space-y-1"><Label>Confirmación</Label><Select value={confirmationFilter} onValueChange={setConfirmationFilter}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="all">Todas</SelectItem><SelectItem value="aceptado">Confirmado</SelectItem><SelectItem value="pendiente">Pendiente</SelectItem><SelectItem value="tentativo">Tentativo</SelectItem><SelectItem value="rechazado">Rechazado</SelectItem></SelectContent></Select></div>
+            <div className="space-y-1"><Label>Asistencia del día</Label><Select value={attendanceFilter} onValueChange={setAttendanceFilter}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="all">Todos</SelectItem><SelectItem value="asistio">Con entrada</SelectItem><SelectItem value="presente">Sin salida registrada</SelectItem><SelectItem value="salida">Con salida</SelectItem><SelectItem value="sin_entrada">Sin entrada registrada</SelectItem></SelectContent></Select></div>
+          </div>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm text-muted-foreground">{list.length} registros · {day}</span>
+            {can("reports.view") && <div className="flex gap-2"><Button size="sm" variant="outline" disabled={!evId||exporting||isLoading} onClick={()=>void exportList("xlsx")}><FileSpreadsheet className="mr-2 h-4 w-4"/>Excel filtrado</Button><Button size="sm" variant="outline" disabled={!evId||exporting||isLoading} onClick={()=>void exportList("pdf")}><Printer className="mr-2 h-4 w-4"/>PDF para imprimir</Button></div>}
+          </div>
           <Table>
             <TableHeader>
               <TableRow>
@@ -447,7 +484,7 @@ function Invitados() {
                 <TableHead>Institucion</TableHead>
                 <TableHead>Tipo</TableHead>
                 <TableHead>Confirmacion</TableHead>
-                <TableHead>Llegada</TableHead>
+                <TableHead>Entrada / salida</TableHead>
                 <TableHead className="text-right">Acciones</TableHead>
               </TableRow>
             </TableHeader>
@@ -469,7 +506,7 @@ function Invitados() {
               {!isLoading && !guestError && list.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={7} className="py-8 text-center text-sm text-muted-foreground">
-                    {q.trim() ? "No hay invitados que coincidan con la busqueda." : "No hay invitados registrados en este evento."}
+                    {q.trim() || typeFilter !== "todos" || confirmationFilter !== "all" || attendanceFilter !== "all" ? "No hay invitados que coincidan con los filtros." : "No hay invitados registrados en este evento."}
                   </TableCell>
                 </TableRow>
               )}
@@ -478,6 +515,7 @@ function Invitados() {
                   <TableCell>
                     <div className="font-medium text-foreground">{g.nombre}</div>
                     <div className="text-xs text-muted-foreground">{g.cargo}</div>
+                    {g.telefono && <div className="text-xs text-muted-foreground">{g.telefono}</div>}
                   </TableCell>
                   <TableCell className="font-mono text-xs">{g.cedula}</TableCell>
                   <TableCell className="text-sm">{g.institucion}</TableCell>
@@ -490,11 +528,9 @@ function Invitados() {
                     >
                       {g.tipo}
                     </Badge>
+                    {g.esPrensa && g.tipo !== "Prensa" && <Badge variant="outline" className="ml-1">Prensa</Badge>}
                   </TableCell>
                   <TableCell>
-                    {g.esPrensa ? (
-                      <Badge className={confBadge.aceptado}>Registrado</Badge>
-                    ) : (
                       <div className="flex items-center gap-1">
                         <Badge className={confBadge[g.confirmacion]}>{g.confirmacion}</Badge>
                         <Button
@@ -531,25 +567,20 @@ function Invitados() {
                           <X className="h-3 w-3" />
                         </Button>
                       </div>
-                    )}
                   </TableCell>
-                  <TableCell className="text-sm">{g.llegada?.slice(11) ?? "-"}</TableCell>
+                  <TableCell className="text-sm"><div>{g.llegada?.slice(11) ?? "—"}</div>{g.salida && <div className="text-xs text-muted-foreground">Salida: {g.salida.slice(11)}</div>}</TableCell>
                   <TableCell className="text-right">
-                    {g.esPrensa ? (
-                      <span className="text-muted-foreground">—</span>
-                    ) : (
                       <div className="flex justify-end gap-1">
-                        <Button size="sm" variant="ghost" onClick={() => sendInvitation(g.id)}>
-                          <Mail className="h-4 w-4" />
-                        </Button>
                         <Button
                           size="sm"
                           variant="ghost"
-                          disabled={!can("attendance.manage") || ev?.estado === "finalizado" || !!g.llegada || checkIn.isPending}
+                          title="Registrar entrada"
+                          disabled={!can("attendance.manage") || ev?.estado === "finalizado" || !!g.llegada || checkIn.isPending || checkOut.isPending}
                           onClick={() => checkIn.mutate(g.id)}
                         >
                           <LogIn className="h-4 w-4" />
                         </Button>
+                        <Button size="sm" variant="ghost" title="Registrar salida" disabled={!can("attendance.manage") || ev?.estado === "finalizado" || !g.llegada || !!g.salida || checkIn.isPending || checkOut.isPending} onClick={() => checkOut.mutate(g.id)}><LogOut className="h-4 w-4" /></Button>
                         <Button
                           size="sm"
                           variant="ghost"
@@ -558,10 +589,11 @@ function Invitados() {
                               id: g.id,
                               cedula: g.cedula,
                               nombre: g.nombre,
-                              cargo: g.cargo,
-                              institucion: g.institucion,
+                              cargo: g.esPrensa ? g.funcionPrensa ?? g.cargo : g.cargo,
+                              institucion: g.esPrensa ? g.medioPrensa ?? g.institucion : g.institucion,
                               evento: ev?.nombre,
                               tipo: g.tipo,
+                              esPrensa: g.esPrensa,
                             });
                             setBadgeOpen(true);
                           }}
@@ -569,7 +601,6 @@ function Invitados() {
                           <Printer className="h-4 w-4" />
                         </Button>
                       </div>
-                    )}
                   </TableCell>
                 </TableRow>
               ))}
@@ -817,6 +848,10 @@ function Invitados() {
                   value={guestForm.institucion}
                   onChange={(e) => setGuestField("institucion", e.target.value)}
                 />
+              </div>
+              <div>
+                <Label>Teléfono</Label>
+                <Input className="mt-1.5" type="tel" maxLength={50} value={guestForm.telefono} onChange={(e) => setGuestField("telefono", e.target.value)} />
               </div>
               <div>
                 <Label>Correo</Label>

@@ -120,6 +120,10 @@ function Registro() {
       toast.error("Cedula y nombre son obligatorios");
       return;
     }
+    if (!form.telefono?.trim()) {
+      toast.error("El teléfono es obligatorio");
+      return;
+    }
     createVisitor.mutate(
       {
         ...form,
@@ -220,8 +224,16 @@ function Registro() {
                 <Input value={form.area} onChange={set("area")} className="mt-1.5" />
               </div>
               <div>
-                <Label>Telefono</Label>
-                <Input value={form.telefono} onChange={set("telefono")} className="mt-1.5" />
+                <Label htmlFor="visitor-phone">Teléfono (obligatorio)</Label>
+                <Input
+                  id="visitor-phone"
+                  type="tel"
+                  required
+                  maxLength={50}
+                  value={form.telefono}
+                  onChange={set("telefono")}
+                  className="mt-1.5"
+                />
               </div>
               <div className="sm:col-span-2">
                 <Label>Correo</Label>

@@ -86,6 +86,7 @@ function EventDetail() {
     cargo: "",
     institucion: "",
     correo: "",
+    telefono: "",
   });
   const [buscandoPadron, setBuscandoPadron] = useState(false);
   const [finalizeOpen, setFinalizeOpen] = useState(false);
@@ -172,7 +173,14 @@ function EventDetail() {
     onSuccess: (next) => {
       invalidate();
       setVisitorOpen(false);
-      setVisitorForm({ nombre: "", cedula: "", cargo: "", institucion: "", correo: "" });
+      setVisitorForm({
+        nombre: "",
+        cedula: "",
+        cargo: "",
+        institucion: "",
+        correo: "",
+        telefono: "",
+      });
       setBadge({
         id: next.id,
         cedula: next.cedula,
@@ -328,11 +336,12 @@ function EventDetail() {
       }
     }
 
-    const matchesQr = (item: Guest) =>
-      item.id.toLowerCase() === qrId.toLowerCase() ||
-      (!!qrCedula && item.cedula.replace(/\D/g, "") === qrCedula);
+    const matchesDocument = (item: Guest) =>
+      !!qrCedula && item.cedula.replace(/\D/g, "") === qrCedula;
     const attendee =
-      attendees.find((item) => !item.esPrensa && matchesQr(item)) ?? attendees.find(matchesQr);
+      attendees.find((item) => item.id.toLowerCase() === qrId.toLowerCase()) ??
+      attendees.find((item) => !item.esPrensa && matchesDocument(item)) ??
+      attendees.find(matchesDocument);
     if (finalized) throw new Error("El evento está finalizado.");
 
     if (!attendee) {
@@ -342,13 +351,11 @@ function EventDetail() {
         cargo: qrCargo,
         institucion: qrInstitucion,
         correo: qrCorreo,
+        telefono: "",
       };
       setVisitorForm(nextVisitor);
-      if (qrNombre) await createWalkIn.mutateAsync(nextVisitor);
-      else {
-        setVisitorOpen(true);
-        toast.info("QR nuevo detectado. Complete el nombre para registrarlo como visitante.");
-      }
+      setVisitorOpen(true);
+      toast.info("QR nuevo detectado. Completa el teléfono para registrar al visitante.");
       return true;
     }
 
@@ -406,6 +413,10 @@ function EventDetail() {
     }
     if (!visitorForm.nombre.trim()) {
       toast.error("El nombre es obligatorio");
+      return;
+    }
+    if (!visitorForm.telefono.trim()) {
+      toast.error("El teléfono es obligatorio");
       return;
     }
     createWalkIn.mutate(visitorForm);
@@ -750,9 +761,9 @@ function EventDetail() {
             </DialogDescription>
           </DialogHeader>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="sm:col-span-2">
+            {/* <div className="sm:col-span-2">
               <CedulaQrScanner onScan={handleVisitorCedula} buttonLabel="Escanear cédula" />
-            </div>
+            </div> */}
             <div className="sm:col-span-2">
               <Label>Nombre completo</Label>
               <Input
@@ -763,10 +774,11 @@ function EventDetail() {
               />
             </div>
             <div>
-              <Label>Cedula / Documento</Label>
+              <Label htmlFor="walk-in-document">Cédula / Documento (opcional)</Label>
 
               <div className="mt-1.5 flex gap-2">
                 <Input
+                  id="walk-in-document"
                   value={visitorForm.cedula}
                   onChange={(inputEvent) => setVisitorField("cedula", inputEvent.target.value)}
                   onKeyDown={(inputEvent) => {
@@ -780,7 +792,8 @@ function EventDetail() {
                   type="button"
                   variant="outline"
                   onClick={consultarCedula}
-                  disabled={buscandoPadron}
+                  disabled={buscandoPadron || !visitorForm.cedula.trim()}
+                  aria-label="Buscar por cédula"
                 >
                   <Search className="h-4 w-4" />
                 </Button>
@@ -807,6 +820,19 @@ function EventDetail() {
               <Input
                 value={visitorForm.correo}
                 onChange={(inputEvent) => setVisitorField("correo", inputEvent.target.value)}
+                className="mt-1.5"
+              />
+            </div>
+            <div>
+              <Label htmlFor="walk-in-phone">Número de teléfono (obligatorio)</Label>
+              <Input
+                id="walk-in-phone"
+                type="tel"
+                autoComplete="tel"
+                maxLength={50}
+                value={visitorForm.telefono}
+                required
+                onChange={(inputEvent) => setVisitorField("telefono", inputEvent.target.value)}
                 className="mt-1.5"
               />
             </div>

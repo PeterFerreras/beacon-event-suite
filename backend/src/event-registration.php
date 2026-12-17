@@ -70,7 +70,8 @@ function registration_event(array $event, array $options): array {
 
 function registered_document(Database $db, string $eventId, string $document): ?array {
     return $db->one("SELECT id FROM guests WHERE event_id=?
-        AND (document_id=? OR REPLACE(REPLACE(REPLACE(document_id,'-',''),' ',''),'.','')=?) LIMIT 1",
+        AND (document_id=? OR REPLACE(REPLACE(REPLACE(document_id,'-',''),' ',''),'.','')=?)
+        ORDER BY (registration_request_hash IS NOT NULL) DESC,id LIMIT 1",
         [$eventId, $document, $document]);
 }
 
@@ -149,8 +150,8 @@ function public_registration(Database $db, string $eventId, bool $submit, array 
             return;
         }
         $guestId = new_id('g_');
-        $db->execute("INSERT INTO guests (id,event_id,guest_type_id,name,document_id,position,institution,email,phone,province,sector,neighborhood,pass_code,registration_request_hash,confirmation)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'aceptado')",
+        $db->execute("INSERT INTO guests (id,event_id,guest_type_id,name,document_id,position,institution,email,phone,province,sector,neighborhood,pass_code,registration_request_hash,confirmation,registered_by_name)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'aceptado','Formulario público')",
             [$guestId,$eventId,$type['id'],$data['nombre'],$document,$data['cargo'],$data['institucion'],$email === '' ? null : $email,$data['telefono'],$data['provincia'],$data['municipio'],$data['sector'],$code,$requestHash]);
         $db->pdo()->commit();
     } finally {
