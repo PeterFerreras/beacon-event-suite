@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as DescargarCeduladoRouteImport } from './routes/descargar-cedulado'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as PrensaEventIdRouteImport } from './routes/prensa.$eventId'
@@ -31,6 +32,11 @@ import { Route as AppEventosEventIdRouteImport } from './routes/_app.eventos.$ev
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DescargarCeduladoRoute = DescargarCeduladoRouteImport.update({
+  id: '/descargar-cedulado',
+  path: '/descargar-cedulado',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppRoute = AppRouteImport.update({
@@ -120,6 +126,7 @@ const AppEventosEventIdRoute = AppEventosEventIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/descargar-cedulado': typeof DescargarCeduladoRoute
   '/login': typeof LoginRoute
   '/asistencia': typeof AppAsistenciaRoute
   '/configuracion': typeof AppConfiguracionRoute
@@ -139,6 +146,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/descargar-cedulado': typeof DescargarCeduladoRoute
   '/login': typeof LoginRoute
   '/asistencia': typeof AppAsistenciaRoute
   '/configuracion': typeof AppConfiguracionRoute
@@ -160,6 +168,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/_app': typeof AppRouteWithChildren
+  '/descargar-cedulado': typeof DescargarCeduladoRoute
   '/login': typeof LoginRoute
   '/_app/asistencia': typeof AppAsistenciaRoute
   '/_app/configuracion': typeof AppConfiguracionRoute
@@ -181,6 +190,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/descargar-cedulado'
     | '/login'
     | '/asistencia'
     | '/configuracion'
@@ -200,6 +210,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/descargar-cedulado'
     | '/login'
     | '/asistencia'
     | '/configuracion'
@@ -220,6 +231,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/_app'
+    | '/descargar-cedulado'
     | '/login'
     | '/_app/asistencia'
     | '/_app/configuracion'
@@ -241,6 +253,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AppRoute: typeof AppRouteWithChildren
+  DescargarCeduladoRoute: typeof DescargarCeduladoRoute
   LoginRoute: typeof LoginRoute
   InscripcionEventIdRoute: typeof InscripcionEventIdRoute
   PaseCodeRoute: typeof PaseCodeRoute
@@ -254,6 +267,13 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/descargar-cedulado': {
+      id: '/descargar-cedulado'
+      path: '/descargar-cedulado'
+      fullPath: '/descargar-cedulado'
+      preLoaderRoute: typeof DescargarCeduladoRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_app': {
@@ -423,6 +443,7 @@ const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AppRoute: AppRouteWithChildren,
+  DescargarCeduladoRoute: DescargarCeduladoRoute,
   LoginRoute: LoginRoute,
   InscripcionEventIdRoute: InscripcionEventIdRoute,
   PaseCodeRoute: PaseCodeRoute,

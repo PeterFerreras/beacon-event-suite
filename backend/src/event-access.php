@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 function event_access_document(mixed $value): ?string {
-    if (!is_string($value) || !preg_match('/^[0-9\s-]+$/D', $value)) return null;
+    if (!is_string($value) || !preg_match('/^[0-9\s.\-]+$/D', $value)) return null;
     $digits = preg_replace('/\D/', '', $value);
     return strlen($digits) === 11 ? $digits : null;
 }
@@ -14,7 +14,6 @@ function event_access_window(array $event, array $sessions, DateTimeImmutable $n
     if ($day < $event['starts_on'] || $day > $event['ends_on']) {
         return ['codigo'=>'dia_incorrecto', 'error'=>'Hoy no corresponde la fecha de este evento.'];
     }
-    // Events without sessions use their existing date range; never create synthetic sessions.
     if (!$sessions) return ['session_id'=>null];
     $today = array_filter($sessions, fn($s) => $s['session_date'] === $day);
     if (!$today) return ['codigo'=>'dia_incorrecto', 'error'=>'El evento no tiene sesiones para hoy.'];
@@ -22,6 +21,57 @@ function event_access_window(array $event, array $sessions, DateTimeImmutable $n
         if ($time >= $session['starts_at'] && $time < $session['ends_at']) return ['session_id'=>$session['id']];
     }
     return ['codigo'=>'fuera_de_horario', 'error'=>'El evento está fuera de su horario de acceso.'];
+}
+
+function event_access_confirmed(array $event, array $guest): bool {
+    return $guest['confirmation'] !== 'rechazado'
+        && (empty($event['requires_confirmation']) || $guest['confirmation'] === 'aceptado');
+}
+
+/** Requires an active transaction and the event row locked FOR UPDATE. */
+function event_access_record(Database $db, array $event, array $sessions, string $document, string $station,
+    array $operator, DateTimeImmutable $now, ?array $partySessions = null): array {
+    $window = event_access_window($event, $partySessions ?? $sessions, $now);
+    if (isset($window['codigo'])) return [409, $window];
+    $partyInvite = null;
+    if ($partySessions !== null) {
+        $party = $db->one('SELECT campaign_id FROM party_sessions WHERE session_id=?', [$window['session_id']]);
+        $partyInvite = $party ? $db->one(
+            'SELECT session_id,guest_id FROM party_invites WHERE campaign_id=? AND document_id=? FOR UPDATE',
+            [$party['campaign_id'], $document]
+        ) : null;
+        if (!$partyInvite) return [404, ['codigo'=>'sin_invitacion','error'=>'Cédula sin invitación.']];
+        if ($partyInvite['session_id'] !== $window['session_id']) {
+            return [409, ['codigo'=>'otra_fiesta','error'=>'La persona tiene asignada otra fiesta.']];
+        }
+    }
+    $guests = $db->all("SELECT * FROM guests WHERE event_id=? AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(document_id,'-',''),' ',''),'.',''),CHAR(9),''),CHAR(10),''),CHAR(13),'')=? FOR UPDATE", [$event['id'],$document]);
+    if (!$guests) return [404, ['codigo'=>'sin_invitacion','error'=>'Esta cédula no está invitada a este evento.']];
+    if (count($guests) !== 1) return [409, ['codigo'=>'invitado_duplicado','error'=>'La cédula está repetida. Solicita revisión.']];
+    $guest = $guests[0];
+    if ($partyInvite && $partyInvite['guest_id'] !== $guest['id']) {
+        return [409, ['codigo'=>'otra_fiesta','error'=>'La invitación no corresponde a esta fiesta.']];
+    }
+    if (!event_access_confirmed($event, $guest) || ($partyInvite && $guest['confirmation'] !== 'aceptado')) {
+        return [409, ['codigo'=>'invitacion_no_confirmada','error'=>'La invitación no está confirmada.']];
+    }
+    $previous = $db->one("SELECT id FROM attendance_logs WHERE guest_id=? AND action='entrada' LIMIT 1 FOR UPDATE", [$guest['id']]);
+    if (!empty($guest['arrival_at']) || $previous
+        || $db->one('SELECT guest_id FROM event_access_admissions WHERE event_id=? AND document_id=? FOR UPDATE', [$event['id'],$document])
+        || ($partyInvite && $db->one('SELECT guest_id FROM party_admissions WHERE guest_id=? FOR UPDATE', [$guest['id']]))) {
+        return [409, ['codigo'=>'entrada_duplicada','error'=>'Entrada ya registrada. No autorices otro ingreso.']];
+    }
+    $time = $now->format('Y-m-d H:i:s');
+    $db->execute('INSERT INTO event_access_admissions (event_id,document_id,guest_id,admitted_at,operator_id,station) VALUES (?,?,?,?,?,?)',
+        [$event['id'],$document,$guest['id'],$time,$operator['id'],$station]);
+    if ($partyInvite) {
+        $db->execute('INSERT INTO party_admissions (guest_id,admitted_at,operator_id,station) VALUES (?,?,?,?)',
+            [$guest['id'],$time,$operator['id'],$station]);
+    }
+    $db->execute("INSERT INTO attendance_logs (id,guest_id,event_session_id,action,happened_at,attendance_date,registered_by_id,registered_by_name) VALUES (?,?,?,'entrada',?,?,?,?)",
+        [new_id('att_'),$guest['id'],$window['session_id'],$time,$now->format('Y-m-d'),$operator['user_id'] ?? null,$operator['name'] ?? null]);
+    $db->execute('UPDATE guests SET arrival_at=? WHERE id=?',[$time,$guest['id']]);
+    return [200, ['codigo'=>'entrada_autorizada','nombre'=>$guest['name'],'entrada'=>$time]];
 }
 
 function event_access_route(Database $db, array $user, string $method, string $path): bool {
@@ -40,37 +90,16 @@ function event_access_route(Database $db, array $user, string $method, string $p
     $pdo = $db->pdo();
     $pdo->beginTransaction();
     try {
-        // Serialize gate requests for this event, including duplicate guest records.
         $event = $db->one('SELECT * FROM events WHERE id=? FOR UPDATE', [$match[1]]);
         if (!$event) { Response::error('Evento no encontrado.',404,['codigo'=>'evento_no_encontrado']); return true; }
-        $now = event_time();
+        if (party_event_reserved($db, $event['id'])) {
+            Response::error('Usa el control de fiestas para autorizar la entrada.',409,['codigo'=>'evento_reservado']); return true;
+        }
         $sessions = $db->all('SELECT * FROM event_sessions WHERE event_id=? ORDER BY session_date,starts_at', [$event['id']]);
-        $window = event_access_window($event, $sessions, $now);
-        if (isset($window['codigo'])) { Response::error($window['error'],409,['codigo'=>$window['codigo']]); return true; }
-        $guests = $db->all("SELECT * FROM guests WHERE event_id=? AND REPLACE(REPLACE(REPLACE(REPLACE(document_id,'-',''),' ',''),'.',''),CHAR(9),'')=? FOR UPDATE", [$event['id'],$document]);
-        if (!$guests) { Response::error('Esta cédula no está invitada a este evento.',404,['codigo'=>'sin_invitacion']); return true; }
-        if (count($guests) !== 1) { Response::error('La cédula está repetida en este evento. Solicita revisión al supervisor.',409,['codigo'=>'invitado_duplicado']); return true; }
-        $guest = $guests[0];
-        if ($guest['confirmation'] === 'rechazado' || (!empty($event['requires_confirmation']) && $guest['confirmation'] !== 'aceptado')) {
-            Response::error('La invitación no está confirmada.',409,['codigo'=>'invitacion_no_confirmada']); return true;
-        }
-        $previous = $db->one("SELECT id FROM attendance_logs WHERE guest_id=? AND action='entrada' LIMIT 1", [$guest['id']]);
-        if (!empty($guest['arrival_at']) || $previous || $db->one('SELECT guest_id FROM event_access_admissions WHERE event_id=? AND document_id=?',[$event['id'],$document])) {
-            Response::error('Entrada ya registrada. No autorices otro ingreso.',409,['codigo'=>'entrada_duplicada']); return true;
-        }
-        $time = $now->format('Y-m-d H:i:s');
-        try {
-            $db->execute('INSERT INTO event_access_admissions (event_id,document_id,guest_id,admitted_at,operator_id,station) VALUES (?,?,?,?,?,?)',
-                [$event['id'],$document,$guest['id'],$time,$user['id'],$station]);
-        } catch (PDOException $error) {
-            if ((int)($error->errorInfo[1] ?? 0) !== 1062) throw $error;
-            Response::error('Entrada ya registrada. No autorices otro ingreso.',409,['codigo'=>'entrada_duplicada']); return true;
-        }
-        $db->execute("INSERT INTO attendance_logs (id,guest_id,event_session_id,action,happened_at,attendance_date) VALUES (?,?,?,'entrada',?,?)",
-            [new_id('att_'),$guest['id'],$window['session_id'],$time,$now->format('Y-m-d')]);
-        $db->execute('UPDATE guests SET arrival_at=? WHERE id=?',[$time,$guest['id']]);
-        $pdo->commit();
-        Response::json(['codigo'=>'entrada_autorizada','nombre'=>$guest['name'],'entrada'=>$time]);
+        [$status, $result] = event_access_record($db, $event, $sessions, $document, $station,
+            $user + ['user_id'=>$user['id']], event_time());
+        if ($status === 200) $pdo->commit();
+        Response::json($result, $status);
     } finally {
         if ($pdo->inTransaction()) $pdo->rollBack();
     }

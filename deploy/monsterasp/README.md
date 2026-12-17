@@ -23,6 +23,16 @@ publicar, ejecuta `git pull --ff-only` con tu trabajo guardado.
 Las migraciones SQL se aplican por separado cuando una actualizacion las requiere.
 No ejecutes el esquema de instalacion nueva sobre una base existente.
 
+Si la URL pública difiere de la que aparece en el perfil, el argumento
+`-PublicBaseUrl https://registroeventos.runasp.net/` selecciona la URL de
+verificación. La conexión de Web Deploy sigue usando el servidor y el sitio
+del perfil. Para preparar una revisión, ejecuta `publish.ps1` con
+`-ProfilePath`, `-PublicBaseUrl` y `-DryRun`.
+
+La [guía de CedulaDO](../../docs/cedulado.md) describe la ubicación privada de
+la APK y las migraciones incluidas como `11-acceso-evento.sql` y
+`12-cedulado.sql`.
+
 ## Generar el paquete
 
 Desde PowerShell, en la raiz del proyecto:

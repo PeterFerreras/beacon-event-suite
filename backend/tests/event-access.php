@@ -56,6 +56,7 @@ function request_json(): array { return $GLOBALS['input']; }
 function require_permission(array $user,string $permission): void { if (empty($user['allowed'])) throw new RuntimeException('Permission denied'); }
 function require_event_access(array $user,string $id): void { if (empty($user['event_access'])) throw new RuntimeException('Event denied'); }
 function event_time(): DateTimeImmutable { return new DateTimeImmutable('2030-01-02 19:00:00',new DateTimeZone('America/Santo_Domingo')); }
+function party_event_reserved(Database $db, string $id): bool { return false; }
 function new_id(string $prefix): string { return $prefix.'test'; }
 $user=['id'=>'u1','allowed'=>true,'event_access'=>true];
 $GLOBALS['input']=['cedula'=>'001-1234567-8','puesto'=>'Puerta A'];

@@ -195,7 +195,7 @@ export type PadronPersona = {
   nacionalidad?: string | null;
   fuente?: string;
 };
-const API_URL = (import.meta.env.VITE_API_URL ?? "/api").replace(/\/$/, "");
+export const API_URL = (import.meta.env.VITE_API_URL ?? "/api").replace(/\/$/, "");
 
 const API_TIMEOUT_MS = 12_000;
 
@@ -203,7 +203,14 @@ export type MailSettings = { smtp_host: string; smtp_port: number; smtp_username
 export type MailMessage = { id: string; nombre: string; correo: string; evento: string; enviado: string | null; creado: string; intentos: number; ultimoError: string | null };
 export type MailLog = { id: number; destinatario: string; estado: string; error: string | null; creado: string; terminado: string | null };
 
-async function api<T>(path: string, options: RequestInit = {}, timeoutMs = API_TIMEOUT_MS): Promise<T> {
+export class ApiUnavailable extends Error {}
+export class ApiResponseError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+export async function api<T>(path: string, options: RequestInit = {}, timeoutMs = API_TIMEOUT_MS): Promise<T> {
   const token = typeof window === "undefined" ? "" : window.localStorage.getItem("cf-auth-token");
   const controller = new AbortController();
   const timeout = globalThis.setTimeout(() => controller.abort(), timeoutMs);
@@ -212,6 +219,7 @@ async function api<T>(path: string, options: RequestInit = {}, timeoutMs = API_T
 
   try {
     const response = await fetch(`${API_URL}${path}`, {
+      cache: "no-store",
       ...options,
       signal: controller.signal,
       headers: {
@@ -225,10 +233,10 @@ async function api<T>(path: string, options: RequestInit = {}, timeoutMs = API_T
     try {
       data = text ? JSON.parse(text) : null;
     } catch {
-      throw new Error(
+      throw new ApiResponseError(
         response.ok
           ? "El servidor devolvió una respuesta inválida."
-          : `El servidor devolvió un error HTTP ${response.status}.`,
+          : `El servidor devolvió un error HTTP ${response.status}.`, response.status,
       );
     }
     if (!response.ok) {
@@ -236,22 +244,22 @@ async function api<T>(path: string, options: RequestInit = {}, timeoutMs = API_T
       if (errorData?.error === "No se pudo conectar a MySQL") {
         const databaseError =
           typeof errorData.databaseError === "string" ? errorData.databaseError : null;
-        throw new Error(
+        throw new ApiResponseError(
           databaseError ??
-            "El servidor no puede conectar con MySQL. Revisa backend/.env o backend/config/database.env.",
+            "El servidor no puede conectar con MySQL. Revisa backend/.env o backend/config/database.env.", response.status,
         );
       }
       const detail = typeof errorData?.detail === "string" ? errorData.detail : null;
       const message = typeof errorData?.error === "string" ? errorData.error : null;
-      throw new Error(detail || message || "No se pudo completar la solicitud.");
+      throw new ApiResponseError(detail || message || "No se pudo completar la solicitud.", response.status);
     }
     return data as T;
   } catch (error) {
     if (controller.signal.aborted) {
-      throw new Error("El servidor tardó demasiado en responder. Intenta nuevamente.");
+      throw new ApiUnavailable("El servidor tardó demasiado en responder. Intenta nuevamente.");
     }
     if (error instanceof TypeError) {
-      throw new Error(
+      throw new ApiUnavailable(
         "No se pudo comunicar con el servidor. Verifica la conexión e intenta nuevamente.",
       );
     }

@@ -55,6 +55,11 @@ en línea, sin reingreso ni admisión fuera del
 día asignado. El administrador puede registrar una excepción de horario
 dentro del mismo día con motivo obligatorio.
 
+## CedulaDO
+
+Consulta [la guía de CedulaDO](../docs/cedulado.md) para aplicar las migraciones,
+habilitar la validación por evento y configurar la descarga privada de la APK.
+
 ## Centro de correo
 
 Aplica `database/2026-12-08-mail-center.sql` antes de publicar esta version.

@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { EventRegistrationSettings } from "@/components/events/EventRegistrationSettings";
+import { CeduladoAdmin } from "@/components/events/CeduladoAdmin";
 import { RegistrationLinkActions } from "@/components/events/RegistrationLinkActions";
 import { GuestPassDetails } from "@/components/events/GuestPassDetails";
 import { eventDay, passCodeFromQr } from "@/lib/event-attendance";
@@ -55,15 +56,19 @@ import {
 } from "@/components/ui/table";
 import { apiClient, type Guest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useCedulado } from "@/lib/use-cedulado";
 import { toast } from "sonner";
 
 type FilterTab = "all" | "guest" | "visitor" | "pending";
-type ConfirmAction = { attendee: Guest; kind: "entrada" | "salida" };
+type ConfirmAction = { attendee: Guest; kind: "entrada" | "salida"; offline?: boolean };
 const ATTENDEES_PER_PAGE = 50;
 const EMPTY_ATTENDEES: Guest[] = [];
 export const Route = createFileRoute("/_app/eventos/$eventId")({
   head: () => ({ meta: [{ title: "Detalle de evento - G-Visitantes" }] }),
-  component: EventDetail,
+  component: () => {
+    const { eventId } = Route.useParams();
+    return <EventDetail key={eventId} eventId={eventId} />;
+  },
 });
 
 function displayTime(value?: string | null) {
@@ -71,9 +76,10 @@ function displayTime(value?: string | null) {
   return value.includes(" ") ? value.slice(11, 16) : value.slice(11, 16) || value;
 }
 
-function EventDetail() {
-  const { can } = useAuth();
-  const { eventId } = Route.useParams();
+function EventDetail({ eventId }: { eventId: string }) {
+  const { user, can } = useAuth();
+  const cedulado = useCedulado(user?.id, eventId, can("attendance.manage"));
+  const offlineEvent = cedulado.current;
   const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<FilterTab>("all");
@@ -105,8 +111,13 @@ function EventDetail() {
     queryKey: ["events"],
     queryFn: apiClient.events,
   });
-  const event = eventQuery.data;
-  const day = eventDay(event, selectedDays[eventId]);
+  const event = eventQuery.data ?? (offlineEvent && {
+    id: eventId, nombre: offlineEvent.eventName, fechaInicio: offlineEvent.startsOn,
+    fechaFin: offlineEvent.endsOn, estado: "activo" as const, lugar: "",
+    requiereConfirmacion: false, invitados: offlineEvent.guests.length,
+    confirmados: 0, presentes: 0, sesiones: [],
+  });
+  const day = eventDay(event ?? undefined, selectedDays[eventId]);
   const scannedPass =
     passScan?.guest.eventoId === eventId && passScan.day === day ? passScan.guest : null;
   const attendeesQuery = useQuery({
@@ -114,10 +125,19 @@ function EventDetail() {
     queryFn: () => eventId === ciamiEventId
       ? apiClient.guestsWithPress(eventId, day)
       : apiClient.guests(eventId, day),
-    enabled: !!event,
+    enabled: !!eventQuery.data && !offlineEvent && cedulado.online,
   });
 
-  const attendees = attendeesQuery.data ?? EMPTY_ATTENDEES;
+  const attendees = useMemo<Guest[]>(() => {
+    if (!offlineEvent) return cedulado.online ? attendeesQuery.data ?? EMPTY_ATTENDEES : EMPTY_ATTENDEES;
+    return offlineEvent.guests.map((guest) => ({
+      id: guest.id ?? guest.document, eventoId: eventId, nombre: guest.name ?? "Invitación duplicada",
+      cedula: guest.document, cargo: "", institucion: "", correo: "", tipo: "Invitado",
+      confirmacion: guest.status === "invitacion_no_confirmada" ? "pendiente" : "aceptado",
+    }));
+  }, [attendeesQuery.data, cedulado.online, eventId, offlineEvent]);
+  const accessStatus = useMemo(() => new Map(offlineEvent?.guests.map((guest) => [guest.document, guest.status])), [offlineEvent]);
+  const queuedDocuments = useMemo(() => new Set(offlineEvent?.queue.map((attempt) => attempt.document)), [offlineEvent]);
   const finalized = event?.estado === "finalizado";
 
   function invalidate() {
@@ -212,24 +232,27 @@ function EventDetail() {
       total: attendees.length,
       guests: attendees.filter((item) => item.tipo !== "Protocolo").length,
       visitors: attendees.filter((item) => item.tipo === "Protocolo").length,
-      checkedIn: attendees.filter((item) => !!item.llegada).length,
-      pending: attendees.filter((item) => !item.esPrensa && !item.llegada).length,
+      checkedIn: offlineEvent ? offlineEvent.guests.filter((guest) => guest.status === "entrada_duplicada").length
+        : attendees.filter((item) => !!item.llegada).length,
+      pending: offlineEvent ? offlineEvent.guests.filter((guest) => guest.status === "elegible").length
+        : attendees.filter((item) => !item.esPrensa && !item.llegada).length,
     }),
-    [attendees],
+    [attendees, offlineEvent],
   );
 
   const filtered = useMemo(() => {
     let list = attendees;
     if (tab === "guest") list = list.filter((item) => item.tipo !== "Protocolo");
     if (tab === "visitor") list = list.filter((item) => item.tipo === "Protocolo");
-    if (tab === "pending") list = list.filter((item) => !item.esPrensa && !item.llegada);
+    if (tab === "pending") list = list.filter((item) =>
+      offlineEvent ? accessStatus.get(item.cedula) === "elegible" : !item.esPrensa && !item.llegada);
 
     const q = query.trim().toLowerCase();
     if (q) {
       list = list.filter((item) => matchesGuestSearch(item, q));
     }
     return list;
-  }, [attendees, query, tab]);
+  }, [accessStatus, attendees, offlineEvent, query, tab]);
   const totalPages = Math.max(1, Math.ceil(filtered.length / ATTENDEES_PER_PAGE));
   const pagedAttendees = useMemo(
     () => filtered.slice((page - 1) * ATTENDEES_PER_PAGE, page * ATTENDEES_PER_PAGE),
@@ -244,7 +267,7 @@ function EventDetail() {
     if (page > totalPages) setPage(totalPages);
   }, [page, totalPages]);
 
-  if (eventQuery.isLoading) {
+  if (!event && (eventQuery.isLoading || cedulado.loading)) {
     return (
       <Card className="border-t-2 border-t-primary p-10 text-center text-sm text-muted-foreground">
         Cargando evento...
@@ -261,7 +284,7 @@ function EventDetail() {
           </Link>
         </Button>
         <Card className="border-t-2 border-t-primary p-10 text-center text-sm text-muted-foreground">
-          Evento no encontrado.
+          {cedulado.online ? "Evento no encontrado." : "Este evento no tiene una autorización sin conexión vigente."}
         </Card>
       </div>
     );
@@ -276,6 +299,13 @@ function EventDetail() {
   ];
 
   function requestToggle(attendee: Guest) {
+    if (offlineEvent) {
+      if (accessStatus.get(attendee.cedula) === "elegible" && !queuedDocuments.has(attendee.cedula)) {
+        setConfirmAction({ attendee, kind: "entrada", offline: true });
+      }
+      return;
+    }
+    if (!cedulado.online) return;
     if (finalized) {
       toast.error("El evento está finalizado. No se pueden registrar movimientos.");
       return;
@@ -289,7 +319,11 @@ function EventDetail() {
 
   function performToggle() {
     if (!confirmAction) return;
-    if (confirmAction.kind === "entrada") {
+    if (confirmAction.offline) {
+      void cedulado.validate(confirmAction.attendee.cedula);
+    } else if (!cedulado.online) {
+      toast.error("Este evento no tiene una autorización sin conexión vigente.");
+    } else if (confirmAction.kind === "entrada") {
       checkIn.mutate(confirmAction.attendee);
     } else {
       checkOut.mutate(confirmAction.attendee);
@@ -433,10 +467,41 @@ function EventDetail() {
       <PageHeader
         title={event.nombre}
         subtitle="Gestiona la lista de invitados, visitantes y registro de llegada."
-        actions={<div className="flex flex-wrap gap-2 empty:hidden"><RegistrationLinkActions event={event} /></div>}
+        actions={cedulado.online && eventQuery.data ? <div className="flex flex-wrap gap-2 empty:hidden">
+          <RegistrationLinkActions event={eventQuery.data} />
+          {can("events.edit") && can("attendance.manage") && <CeduladoAdmin key={eventId} eventId={eventId} />}
+        </div> : undefined}
       />
 
-      <div
+      {cedulado.supported && <Card className="mb-5 flex flex-wrap items-center justify-between gap-3 p-4">
+        <div className="space-y-1 text-sm">
+          <p>{cedulado.online ? "Con conexión" : "Sin conexión"}</p>
+          {offlineEvent && <>
+            <p>Última sincronización {new Date(offlineEvent.serverTime * 1000).toLocaleString("es-DO")}</p>
+            <p>Vigencia sin conexión hasta {new Date(offlineEvent.expiresAt * 1000).toLocaleString("es-DO")}</p>
+            <p>{offlineEvent.queue.length} pendientes de sincronizar · {offlineEvent.conflicts} requieren revisión</p>
+            {!!offlineEvent.reviews.length && <details>
+              <summary>Últimos conflictos de sincronización</summary>
+              <ul className="mt-1 space-y-1">
+                {offlineEvent.reviews.map((review, index) => <li key={index}>
+                  {review.document} · {review.status === "entrada_duplicada" ? "Entrada ya registrada" :
+                    review.status === "fuera_de_vigencia" ? "Fuera de vigencia" : "Validación rechazada por el servidor"}
+                </li>)}
+              </ul>
+            </details>}
+          </>}
+          {!offlineEvent && !cedulado.online && <p>Autorización sin conexión no disponible o vencida.</p>}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {offlineEvent ? <>
+            <Button variant="outline" disabled={cedulado.busy || !cedulado.online} onClick={() => void cedulado.sync()}>Sincronizar</Button>
+            <Button variant="outline" disabled={cedulado.busy} onClick={() => void cedulado.remove()}>Borrar autorización local</Button>
+          </> : <Button variant="outline" disabled={cedulado.busy || !cedulado.online || finalized}
+            onClick={() => void cedulado.prepare()}>Preparar validación sin conexión</Button>}
+        </div>
+      </Card>}
+
+      {!offlineEvent && cedulado.online && <div
         role="group"
         aria-label="Acciones del evento"
         className="mb-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center max-sm:[&>button]:w-full max-sm:[&>a]:w-full"
@@ -491,7 +556,7 @@ function EventDetail() {
             </Button>
           )}
         </>
-      </div>
+      </div>}
 
       <Card className="mb-6 overflow-hidden border-t-2 border-t-primary p-5">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-muted-foreground">
@@ -524,7 +589,7 @@ function EventDetail() {
         </div>
       </Card>
 
-      {event.fechaInicio !== event.fechaFin && (
+      {!offlineEvent && event.fechaInicio !== event.fechaFin && (
         <div className="mb-5 flex flex-wrap items-center gap-3">
           <Label htmlFor="event-attendance-day">Día de asistencia</Label>
           <Input
@@ -582,9 +647,9 @@ function EventDetail() {
       </div>
 
       <Card className="overflow-hidden border-t-2 border-t-primary">
-        {attendeesQuery.isLoading || filtered.length === 0 ? (
+        {(!offlineEvent && attendeesQuery.isLoading) || filtered.length === 0 ? (
           <div className="p-10 text-center text-sm text-muted-foreground">
-            {attendeesQuery.isLoading
+            {!offlineEvent && attendeesQuery.isLoading
               ? "Cargando asistentes..."
               : "No hay asistentes que coincidan."}
           </div>
@@ -604,6 +669,8 @@ function EventDetail() {
               </TableHeader>
               <TableBody>
                 {pagedAttendees.map((attendee) => {
+                  const permission = accessStatus.get(attendee.cedula);
+                  const queued = queuedDocuments.has(attendee.cedula);
                   const hasEntry = !!attendee.llegada;
                   const hasExit = !!attendee.salida;
                   const btnClass = hasExit
@@ -629,7 +696,8 @@ function EventDetail() {
                           type="button"
                           onClick={() => requestToggle(attendee)}
                           disabled={
-                            attendee.esPrensa || finalized || !can("attendance.manage") || (hasEntry && hasExit)
+                            attendee.esPrensa || finalized || !can("attendance.manage") ||
+                            (offlineEvent ? permission !== "elegible" || queued || cedulado.busy : !cedulado.online || (hasEntry && hasExit))
                           }
                           className={`grid h-8 w-8 place-items-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${btnClass}`}
                           aria-label={btnLabel}
@@ -659,7 +727,10 @@ function EventDetail() {
                         </Badge>
                       </TableCell>
                       <TableCell>
-                        {attendee.esPrensa ? (
+                        {offlineEvent ? (
+                          <span>{queued ? "Pendiente de sincronizar" : permission === "entrada_duplicada" ? "Entrada registrada"
+                            : permission === "elegible" ? "Sin registrar" : "Requiere revisión"}</span>
+                        ) : attendee.esPrensa ? (
                           <Badge variant="outline">Acreditado</Badge>
                         ) : attendee.llegada ? (
                           <span className="inline-flex items-center gap-1.5 text-success">
@@ -679,7 +750,7 @@ function EventDetail() {
                         )}
                       </TableCell>
                       <TableCell className="text-right">
-                        <div className="flex justify-end gap-1">
+                        {!offlineEvent && cedulado.online && <div className="flex justify-end gap-1">
                           <Button
                             variant="ghost"
                             size="icon"
@@ -709,7 +780,7 @@ function EventDetail() {
                           >
                             <Trash2 className="h-4 w-4 text-muted-foreground" />
                           </Button>
-                        </div>
+                        </div>}
                       </TableCell>
                     </TableRow>
                   );

@@ -1,5 +1,6 @@
 param(
   [string]$ProfilePath = (Join-Path $PSScriptRoot "site.publishSettings"),
+  [uri]$PublicBaseUrl,
   [switch]$DryRun,
   [switch]$ValidateOnly
 )
@@ -24,6 +25,12 @@ try {
   if ($site -notmatch '^[a-zA-Z0-9_.-]+$') { throw "Nombre de sitio invalido en el perfil." }
   if (!$profile.publishUrl -or !$profile.userName -or !$profile.userPWD) {
     throw "El perfil de publicacion esta incompleto."
+  }
+  if ($PublicBaseUrl -and (
+      !$PublicBaseUrl.IsAbsoluteUri -or $PublicBaseUrl.Scheme -ne "https" -or
+      $PublicBaseUrl.AbsolutePath -ne "/" -or $PublicBaseUrl.UserInfo -or $PublicBaseUrl.Query -or $PublicBaseUrl.Fragment
+    )) {
+    throw "PublicBaseUrl debe ser la raiz HTTPS del sitio."
   }
   if (!(Get-Command npm.cmd -ErrorAction SilentlyContinue)) { throw "Instala Node.js para compilar." }
   if (!(Get-Command php -ErrorAction SilentlyContinue)) { throw "Instala PHP para validar el backend." }
@@ -77,9 +84,9 @@ try {
     Write-Host "Revision completada. No se aplicaron cambios al hosting."
     exit 0
   }
-  Write-Host "Publicacion completada: $($profile.destinationAppUrl)"
+  $baseUrl = if ($PublicBaseUrl) { $PublicBaseUrl.AbsoluteUri.TrimEnd('/') } else { ([string]$profile.destinationAppUrl).TrimEnd('/') }
+  Write-Host "Publicacion completada: $baseUrl"
   Write-Host "Las migraciones SQL se aplican aparte; este comando no modifica la base de datos."
-  $baseUrl = ([string]$profile.destinationAppUrl).TrimEnd('/')
   if ($baseUrl) {
     foreach ($endpoint in @('/api/health', '/api/db-health')) {
       try {

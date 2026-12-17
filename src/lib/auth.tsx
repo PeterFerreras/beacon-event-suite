@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { apiClient, type AuthUser, type PermissionKey } from "@/lib/api";
+import { ApiResponseError, ApiUnavailable, apiClient, type AuthUser, type PermissionKey } from "@/lib/api";
+import { clearOffline, loadOffline, offlineScope, purgeExpiredOffline } from "@/lib/cedulado-web";
 
 type AuthContextValue = {
   user: AuthUser | null;
@@ -77,14 +78,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(next);
         window.localStorage.setItem("cf-auth-user", JSON.stringify(next));
       })
-      .catch(() => {
+      .catch(async (error) => {
+        if (error instanceof ApiUnavailable || (error instanceof ApiResponseError && error.status >= 500)) {
+          const eventMatch = /^\/eventos\/([A-Za-z0-9_-]+)\/?$/.exec(window.location.pathname);
+          if (eventMatch && storedSession.user) {
+            const state = await loadOffline(offlineScope(storedSession.user.id, eventMatch[1])).catch(() => null);
+            if (state?.eventId === eventMatch[1]) return;
+          }
+          setToken(null);
+          setUser(null);
+          return;
+        }
+        await clearOffline().catch(() => {});
         window.localStorage.removeItem("cf-auth-token");
         window.localStorage.removeItem("cf-auth-user");
         setToken(null);
         setUser(null);
       })
       .finally(() => setLoading(false));
-  }, [storedSession.token]);
+  }, [storedSession]);
+
+  useEffect(() => {
+    const purge = () => { void purgeExpiredOffline().catch(() => {}); };
+    purge();
+    const timer = window.setInterval(purge, 30_000);
+    window.addEventListener("focus", purge);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", purge);
+    };
+  }, []);
 
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -99,6 +122,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(data.user);
       },
       logout: async () => {
+        await clearOffline().catch(() => {});
         try {
           await apiClient.logout();
         } catch {
