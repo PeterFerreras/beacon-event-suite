@@ -6,7 +6,7 @@ function cedulado_group_key(string $invite, string $claim, string $purpose): str
 }
 
 function cedulado_group_for_activation(Database $db, string $codeId): ?array {
-    return $db->one('SELECT g.preparation_starts_at,g.activation_starts_at,g.revoked_at FROM cedulado_group_claims s
+    return $db->one('SELECT g.id,g.preparation_starts_at,g.activation_starts_at,g.revoked_at FROM cedulado_group_claims s
         JOIN cedulado_groups g ON g.id=s.group_id WHERE s.activation_code_id=?',[$codeId]);
 }
 
@@ -54,20 +54,20 @@ function cedulado_group_enroll(Database $db, array $data): void {
         if (count($codes)!==2 || array_filter($codes, fn($value)=>$value['revoked_at']!==null)) {
             Response::error('El acceso de este equipo fue revocado.',403); return;
         }
-        $previous = $db->one('SELECT expires_at,used_at FROM cedulado_downloads WHERE code_id=? FOR UPDATE',[$seat['download_code_id']]);
         $ticket = null;
         $downloadUntil = null;
-        if (!$previous || $previous['used_at'] === null) {
-            $downloadUntil = $previous && (int)$previous['expires_at'] > $now
-                ? (int)$previous['expires_at'] : min($expiry,$now+CEDULADO_DOWNLOAD_SECONDS);
-            $ticket = cedulado_group_key($invite,$claim,'ticket-'.$downloadUntil);
+        if (($data['download'] ?? true) === true) {
+            if (!cedulado_apk(true)) { Response::error('La APK no está disponible.',503); return; }
+            $downloadUntil = min($expiry,$now+CEDULADO_DOWNLOAD_SECONDS);
+            $ticket = bin2hex(random_bytes(32));
             $ticketHash = cedulado_token($ticket);
-            if (!$previous) {
+            $previous = $db->one('SELECT code_id FROM cedulado_downloads WHERE code_id=? FOR UPDATE',[$seat['download_code_id']]);
+            if ($previous) {
+                $db->execute('UPDATE cedulado_downloads SET token_hash=?,expires_at=?,used_at=NULL WHERE code_id=?',
+                    [$ticketHash,$downloadUntil,$seat['download_code_id']]);
+            } else {
                 $db->execute('INSERT INTO cedulado_downloads (token_hash,code_id,expires_at) VALUES (?,?,?)',
                     [$ticketHash,$seat['download_code_id'],$downloadUntil]);
-            } elseif ((int)$previous['expires_at'] !== $downloadUntil) {
-                $db->execute('UPDATE cedulado_downloads SET token_hash=?,expires_at=? WHERE code_id=?',
-                    [$ticketHash,$downloadUntil,$seat['download_code_id']]);
             }
         }
         $pdo->commit();

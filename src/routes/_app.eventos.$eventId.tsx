@@ -60,9 +60,10 @@ import { useCedulado } from "@/lib/use-cedulado";
 import { toast } from "sonner";
 
 type FilterTab = "all" | "guest" | "visitor" | "pending";
-type ConfirmAction = { attendee: Guest; kind: "entrada" | "salida"; offline?: boolean };
+type ConfirmAction = { attendee: Guest; kind: "entrada" | "salida"; offline?: boolean; rehearsal?: boolean };
 const ATTENDEES_PER_PAGE = 50;
 const EMPTY_ATTENDEES: Guest[] = [];
+const employeePartyId = "ev_f4b5fd3b9632dda9";
 export const Route = createFileRoute("/_app/eventos/$eventId")({
   head: () => ({ meta: [{ title: "Detalle de evento - G-Visitantes" }] }),
   component: () => {
@@ -78,10 +79,15 @@ function displayTime(value?: string | null) {
 
 function EventDetail({ eventId }: { eventId: string }) {
   const { user, can } = useAuth();
+  const employeeParty = eventId === employeePartyId;
   const cedulado = useCedulado(user?.id, eventId, can("attendance.manage"));
   const offlineEvent = cedulado.current;
   const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
+  const [direction, setDirection] = useState("");
+  const [department, setDepartment] = useState("");
+  const [rehearsal, setRehearsal] = useState(false);
+  const [doorResult, setDoorResult] = useState<{ message: string; success: boolean } | null>(null);
   const [tab, setTab] = useState<FilterTab>("all");
   const [visitorOpen, setVisitorOpen] = useState(false);
   const [badgeOpen, setBadgeOpen] = useState(false);
@@ -132,10 +138,10 @@ function EventDetail({ eventId }: { eventId: string }) {
     if (!offlineEvent) return cedulado.online ? attendeesQuery.data ?? EMPTY_ATTENDEES : EMPTY_ATTENDEES;
     return offlineEvent.guests.map((guest) => ({
       id: guest.id ?? guest.document, eventoId: eventId, nombre: guest.name ?? "Invitación duplicada",
-      cedula: guest.document, cargo: "", institucion: "", correo: "", tipo: "Invitado",
+      cedula: guest.document, cargo: "", institucion: guest.direction ?? "", departamento: guest.department, correo: "", tipo: employeeParty ? "Empleado" : "Invitado",
       confirmacion: guest.status === "invitacion_no_confirmada" ? "pendiente" : "aceptado",
     }));
-  }, [attendeesQuery.data, cedulado.online, eventId, offlineEvent]);
+  }, [attendeesQuery.data, cedulado.online, employeeParty, eventId, offlineEvent]);
   const accessStatus = useMemo(() => new Map(offlineEvent?.guests.map((guest) => [guest.document, guest.status])), [offlineEvent]);
   const queuedDocuments = useMemo(() => new Set(offlineEvent?.queue.map((attempt) => attempt.document)), [offlineEvent]);
   const finalized = event?.estado === "finalizado";
@@ -148,9 +154,17 @@ function EventDetail({ eventId }: { eventId: string }) {
   }
 
   const checkIn = useMutation({
-    mutationFn: (attendee: Guest) => apiClient.checkInGuest(attendee.id, undefined, day),
+    async mutationFn(attendee: Guest) {
+      if (employeeParty) await apiClient.admitEmployee(eventId, attendee.cedula);
+      else await apiClient.checkInGuest(attendee.id, undefined, day);
+    },
     onSuccess: (_, attendee) => {
       invalidate();
+      if (employeeParty) {
+        setDoorResult({ message: attendee.nombre + " · Entrada confirmada. Coloca el cintillo.", success: true });
+        if (offlineEvent) void cedulado.sync();
+        return;
+      }
       setBadge({
         id: attendee.id,
         cedula: attendee.cedula,
@@ -163,8 +177,14 @@ function EventDetail({ eventId }: { eventId: string }) {
       setBadgeOpen(true);
       toast.success(`Entrada registrada: ${attendee.nombre}`);
     },
-    onError: (error) =>
-      toast.error(error instanceof Error ? error.message : "No se pudo registrar la entrada"),
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "No se pudo registrar la entrada";
+      if (employeeParty) {
+        setDoorResult({ message, success: false });
+        invalidate();
+        if (offlineEvent) void cedulado.sync();
+      } else toast.error(message);
+    },
   });
 
   const checkOut = useMutation({
@@ -240,8 +260,17 @@ function EventDetail({ eventId }: { eventId: string }) {
     [attendees, offlineEvent],
   );
 
+  const directions = useMemo(() => Array.from(new Set(attendees.map((item) => item.institucion?.trim()).filter(Boolean)))
+    .sort((a, b) => (a ?? "").localeCompare(b ?? "", "es")), [attendees]);
+  const departments = useMemo(() => Array.from(new Set(attendees
+    .filter((item) => !direction || item.institucion?.trim() === direction)
+    .map((item) => item.departamento?.trim()).filter(Boolean)))
+    .sort((a, b) => (a ?? "").localeCompare(b ?? "", "es")), [attendees, direction]);
+
   const filtered = useMemo(() => {
     let list = attendees;
+    if (direction) list = list.filter((item) => item.institucion?.trim() === direction);
+    if (department) list = list.filter((item) => item.departamento?.trim() === department);
     if (tab === "guest") list = list.filter((item) => item.tipo !== "Protocolo");
     if (tab === "visitor") list = list.filter((item) => item.tipo === "Protocolo");
     if (tab === "pending") list = list.filter((item) =>
@@ -252,7 +281,7 @@ function EventDetail({ eventId }: { eventId: string }) {
       list = list.filter((item) => matchesGuestSearch(item, q));
     }
     return list;
-  }, [accessStatus, attendees, offlineEvent, query, tab]);
+  }, [accessStatus, attendees, department, direction, offlineEvent, query, tab]);
   const totalPages = Math.max(1, Math.ceil(filtered.length / ATTENDEES_PER_PAGE));
   const pagedAttendees = useMemo(
     () => filtered.slice((page - 1) * ATTENDEES_PER_PAGE, page * ATTENDEES_PER_PAGE),
@@ -261,7 +290,7 @@ function EventDetail({ eventId }: { eventId: string }) {
 
   useEffect(() => {
     setPage(1);
-  }, [eventId, query, tab]);
+  }, [department, direction, eventId, query, tab]);
 
   useEffect(() => {
     if (page > totalPages) setPage(totalPages);
@@ -299,6 +328,22 @@ function EventDetail({ eventId }: { eventId: string }) {
   ];
 
   function requestToggle(attendee: Guest) {
+    if (employeeParty) {
+      const alreadyEntered = !!attendee.llegada || accessStatus.get(attendee.cedula) === "entrada_duplicada";
+      if (alreadyEntered || queuedDocuments.has(attendee.cedula)) {
+        setDoorResult({ message: attendee.nombre + (alreadyEntered
+          ? " · Entrada ya registrada. No entregues otro cintillo."
+          : " · Entrada pendiente de confirmación."), success: false });
+        return;
+      }
+      if (finalized) {
+        setDoorResult({ message: "El evento está finalizado.", success: false });
+        return;
+      }
+      setDoorResult(null);
+      setConfirmAction({ attendee, kind: "entrada", offline: !cedulado.online && !!offlineEvent, rehearsal });
+      return;
+    }
     if (offlineEvent) {
       if (accessStatus.get(attendee.cedula) === "elegible" && !queuedDocuments.has(attendee.cedula)) {
         setConfirmAction({ attendee, kind: "entrada", offline: true });
@@ -319,8 +364,14 @@ function EventDetail({ eventId }: { eventId: string }) {
 
   function performToggle() {
     if (!confirmAction) return;
+    if (confirmAction.rehearsal) {
+      setDoorResult({ message: confirmAction.attendee.nombre + " · Prueba correcta. No se registró asistencia.", success: true });
+      setConfirmAction(null);
+      return;
+    }
     if (confirmAction.offline) {
       void cedulado.validate(confirmAction.attendee.cedula);
+      if (employeeParty) setDoorResult({ message: "Entrada pendiente de sincronizar. Espera para colocar el cintillo.", success: false });
     } else if (!cedulado.online) {
       toast.error("Este evento no tiene una autorización sin conexión vigente.");
     } else if (confirmAction.kind === "entrada") {
@@ -401,6 +452,15 @@ function EventDetail({ eventId }: { eventId: string }) {
   }
 
   async function handleVisitorCedula(result: CedulaQrResult) {
+    if (employeeParty) {
+      const document = result.cedula.replace(/[^0-9]/g, "");
+      const matches = attendees.filter((item) => item.cedula.replace(/[^0-9]/g, "") === document);
+      if (!document || matches.length !== 1) {
+        setDoorResult({ message: matches.length > 1 ? "Cédula duplicada. Solicita revisión."
+          : "La cédula no figura en la nómina del evento.", success: false });
+      } else requestToggle(matches[0]);
+      return;
+    }
     setVisitorForm((current) => ({
       ...current,
       cedula: result.cedula,
@@ -466,12 +526,34 @@ function EventDetail({ eventId }: { eventId: string }) {
 
       <PageHeader
         title={event.nombre}
-        subtitle="Gestiona la lista de invitados, visitantes y registro de llegada."
+        subtitle={employeeParty ? "Busca al empleado, revisa su ficha y registra una sola entrada." : "Gestiona la lista de invitados, visitantes y registro de llegada."}
         actions={cedulado.online && eventQuery.data ? <div className="flex flex-wrap gap-2 empty:hidden">
           <RegistrationLinkActions event={eventQuery.data} />
           {can("events.edit") && can("attendance.manage") && <CeduladoAdmin key={eventId} eventId={eventId} />}
         </div> : undefined}
       />
+
+      {employeeParty && <Card className="mb-5 border-t-4 border-t-primary p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold">Control de cintillos</h2>
+            <p className="text-sm text-muted-foreground">{rehearsal
+              ? "Modo de prueba. Los registros son simulados y no autorizan cintillos."
+              : "Coloca el cintillo cuando la entrada esté confirmada."}</p>
+          </div>
+          {can("attendance.manage") && !finalized && <div className="flex flex-wrap gap-2">
+            <Button variant={rehearsal ? "default" : "outline"} aria-pressed={rehearsal} onClick={() => {
+              setRehearsal(!rehearsal);
+              setDoorResult(null);
+              setConfirmAction(null);
+            }}>{rehearsal ? "Salir del modo de prueba" : "Modo de prueba"}</Button>
+            <CedulaQrScanner onScan={handleVisitorCedula} buttonLabel="Escanear cédula del empleado" />
+          </div>}
+        </div>
+        {doorResult && <p role="status" className={doorResult.success
+          ? "mt-3 rounded-lg bg-success/15 p-3 font-semibold text-success"
+          : "mt-3 rounded-lg bg-muted p-3 font-medium"}>{doorResult.message}</p>}
+      </Card>}
 
       {cedulado.supported && <Card className="mb-5 flex flex-wrap items-center justify-between gap-3 p-4">
         <div className="space-y-1 text-sm">
@@ -507,19 +589,19 @@ function EventDetail({ eventId }: { eventId: string }) {
         className="mb-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center max-sm:[&>button]:w-full max-sm:[&>a]:w-full"
       >
         <>
-          {can("attendance.manage") && (
+          {!employeeParty && can("attendance.manage") && (
             <CedulaQrScanner
               onScan={handleVisitorCedula}
               onRawScan={handleEventQr}
               buttonLabel="Escanear entrada / salida"
             />
           )}
-          <Button
+          {!employeeParty && <Button
             onClick={() => setVisitorOpen(true)}
             disabled={finalized || !can("guests.create")}
           >
             <UserPlus className="mr-2 h-4 w-4" /> Registrar visitante
-          </Button>
+          </Button>}
           {can("events.edit") && (event.id === ciamiEventId || event.registro?.habilitado) && (
             <EventRegistrationSettings key={event.id} event={event} />
           )}
@@ -535,13 +617,13 @@ function EventDetail({ eventId }: { eventId: string }) {
               </Link>
             </Button>
           )}
-          <Button
+          {!employeeParty && <Button
             variant="outline"
             onClick={() => setImportOpen(true)}
             disabled={finalized || !can("guests.import")}
           >
             <Upload className="mr-2 h-4 w-4" /> Importar lista
-          </Button>
+          </Button>}
           {finalized ? (
             <Button variant="outline" disabled>
               <Lock className="mr-2 h-4 w-4" /> Evento finalizado
@@ -610,13 +692,13 @@ function EventDetail({ eventId }: { eventId: string }) {
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <StatCard label="Total" value={stats.total} icon={Users} />
         <StatCard label="Registrados" value={stats.checkedIn} icon={CheckCircle2} accent />
-        <StatCard label="Invitados" value={stats.guests} icon={UserPlus} />
+        <StatCard label={employeeParty ? "Empleados" : "Invitados"} value={stats.guests} icon={UserPlus} />
         <StatCard label="Pendientes" value={stats.pending} icon={Clock} accent />
       </div>
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2">
-          {tabs.map((item) => (
+          {tabs.filter((item) => !employeeParty || item.key === "all" || item.key === "pending").map((item) => (
             <button
               key={item.key}
               onClick={() => setTab(item.key)}
@@ -635,6 +717,25 @@ function EventDetail({ eventId }: { eventId: string }) {
             </button>
           ))}
         </div>
+        {employeeParty && <div className="flex w-full flex-wrap items-end gap-3">
+          <div className="grid min-w-48 gap-1">
+            <Label htmlFor="employee-direction">Dirección</Label>
+            <select id="employee-direction" className="h-9 rounded-md border bg-background px-2 text-sm"
+              value={direction} onChange={(event) => { setDirection(event.target.value); setDepartment(""); }}>
+              <option value="">Todas las direcciones</option>
+              {directions.map((item) => <option key={item}>{item}</option>)}
+            </select>
+          </div>
+          <div className="grid min-w-48 gap-1">
+            <Label htmlFor="employee-department">Departamento</Label>
+            <select id="employee-department" className="h-9 rounded-md border bg-background px-2 text-sm"
+              value={department} onChange={(event) => setDepartment(event.target.value)}>
+              <option value="">Todos los departamentos</option>
+              {departments.map((item) => <option key={item}>{item}</option>)}
+            </select>
+          </div>
+          <span aria-live="polite" className="text-sm text-muted-foreground">{filtered.length} empleados</span>
+        </div>}
         <div className="relative w-full sm:w-72">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -661,9 +762,9 @@ function EventDetail({ eventId }: { eventId: string }) {
                   <TableHead>Estado</TableHead>
                   <TableHead>Nombre</TableHead>
                   <TableHead>Contacto</TableHead>
-                  <TableHead>Tipo</TableHead>
+                  <TableHead>{employeeParty ? "Departamento" : "Tipo"}</TableHead>
                   <TableHead>Entrada</TableHead>
-                  <TableHead>Salida</TableHead>
+                  {!employeeParty && <TableHead>Salida</TableHead>}
                   <TableHead className="text-right">Acciones</TableHead>
                 </TableRow>
               </TableHeader>
@@ -684,7 +785,9 @@ function EventDetail({ eventId }: { eventId: string }) {
                     ) : (
                       <LogIn className="h-4 w-4" />
                     );
-                  const btnLabel = hasExit
+                  const btnLabel = employeeParty && (hasEntry || permission === "entrada_duplicada")
+                    ? "Entrada ya registrada"
+                    : hasExit
                     ? `${attendee.nombre} ya registró salida`
                     : hasEntry
                       ? `Registrar salida de ${attendee.nombre}`
@@ -696,7 +799,7 @@ function EventDetail({ eventId }: { eventId: string }) {
                           type="button"
                           onClick={() => requestToggle(attendee)}
                           disabled={
-                            attendee.esPrensa || finalized || !can("attendance.manage") ||
+                            attendee.esPrensa || finalized || !can("attendance.manage") || (employeeParty && hasEntry) ||
                             (offlineEvent ? permission !== "elegible" || queued || cedulado.busy : !cedulado.online || (hasEntry && hasExit))
                           }
                           className={`grid h-8 w-8 place-items-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${btnClass}`}
@@ -723,7 +826,7 @@ function EventDetail({ eventId }: { eventId: string }) {
                               : ""
                           }
                         >
-                          {attendee.tipo}
+                          {employeeParty ? attendee.departamento || "Sin departamento" : attendee.tipo}
                         </Badge>
                       </TableCell>
                       <TableCell>
@@ -740,7 +843,7 @@ function EventDetail({ eventId }: { eventId: string }) {
                           <span className="text-muted-foreground">Sin registrar</span>
                         )}
                       </TableCell>
-                      <TableCell>
+                      {!employeeParty && <TableCell>
                         {attendee.salida ? (
                           <span className="inline-flex items-center gap-1.5 text-destructive">
                             <LogOut className="h-4 w-4" /> {displayTime(attendee.salida)}
@@ -748,9 +851,9 @@ function EventDetail({ eventId }: { eventId: string }) {
                         ) : (
                           <span className="text-muted-foreground">-</span>
                         )}
-                      </TableCell>
+                      </TableCell>}
                       <TableCell className="text-right">
-                        {!offlineEvent && cedulado.online && <div className="flex justify-end gap-1">
+                        {!employeeParty && !offlineEvent && cedulado.online && <div className="flex justify-end gap-1">
                           <Button
                             variant="ghost"
                             size="icon"
@@ -954,13 +1057,19 @@ function EventDetail({ eventId }: { eventId: string }) {
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>
-              Confirmar {confirmAction?.kind === "entrada" ? "entrada" : "salida"}
+              {confirmAction?.rehearsal ? "Simular entrada" : confirmAction?.kind === "entrada" ? "Registrar entrada" : "Confirmar salida"}
             </DialogTitle>
             <DialogDescription>
-              ¿Está seguro de registrar la {confirmAction?.kind} del siguiente invitado?
+              {employeeParty ? "Coteja la cédula física del empleado antes de registrar su entrada." :
+                "¿Está seguro de registrar la " + confirmAction?.kind + " del siguiente invitado?"}
             </DialogDescription>
           </DialogHeader>
-          {confirmAction && <GuestPassDetails guest={confirmAction.attendee} />}
+          {confirmAction && (employeeParty ? <dl className="grid gap-2 rounded-md bg-muted p-4 text-sm">
+            <div><dt className="text-muted-foreground">Empleado</dt><dd className="font-semibold">{confirmAction.attendee.nombre}</dd></div>
+            <div><dt className="text-muted-foreground">Cédula</dt><dd>{confirmAction.attendee.cedula}</dd></div>
+            <div><dt className="text-muted-foreground">Dirección</dt><dd>{confirmAction.attendee.institucion || "Sin asignar"}</dd></div>
+            <div><dt className="text-muted-foreground">Departamento</dt><dd>{confirmAction.attendee.departamento || "Sin asignar"}</dd></div>
+          </dl> : <GuestPassDetails guest={confirmAction.attendee} />)}
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmAction(null)}>
               Cancelar
@@ -974,7 +1083,7 @@ function EventDetail({ eventId }: { eventId: string }) {
               onClick={performToggle}
               disabled={checkIn.isPending || checkOut.isPending}
             >
-              Confirmar {confirmAction?.kind}
+              {employeeParty ? (confirmAction?.rehearsal ? "Simular entrada" : "Registrar entrada") : "Confirmar " + confirmAction?.kind}
             </Button>
           </DialogFooter>
         </DialogContent>

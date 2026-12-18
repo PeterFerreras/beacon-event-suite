@@ -88,6 +88,9 @@ function check_guest(Database $db, string $guestId, bool $in,array $user): void 
     try {
         $guest = $db->one('SELECT g.*,e.starts_on,e.ends_on,e.status FROM guests g JOIN events e ON e.id=g.event_id WHERE g.id=? FOR UPDATE', [$guestId]);
         if (!$guest) { Response::error('Invitado no encontrado', 404); return; }
+        if (employee_party_event($guest['event_id'])) {
+            Response::error('Usa el control de cintillos para registrar la entrada única.',409); return;
+        }
         if ($in && party_event_reserved($db,$guest['event_id'])) {
             Response::error('Usa el control de fiestas para autorizar la entrada.',409); return;
         }

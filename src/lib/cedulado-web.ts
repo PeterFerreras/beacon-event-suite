@@ -4,6 +4,8 @@ export type CedulaGuest = {
   id?: string;
   document: string;
   name?: string;
+  direction?: string | null;
+  department?: string | null;
   status: string;
   window?: [number, number] | [];
 };

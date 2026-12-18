@@ -75,6 +75,7 @@ export type EventItem = {
 };
 export type GuestConfirmation = "aceptado" | "tentativo" | "rechazado" | "pendiente";
 export type Guest = {
+  departamento?: string | null;
   esPrensa?: boolean;
   funcionPrensa?: string | null;
   medioPrensa?: string | null;
@@ -402,6 +403,10 @@ export const apiClient = {
     api<{ updated: boolean }>(`/guests/${id}/confirmation`, {
       method: "PATCH",
       body: JSON.stringify({ confirmacion }),
+    }),
+  admitEmployee: (eventId: string, cedula: string) =>
+    api<{ codigo: string; entrada: string }>(`/event-access/${encodeURIComponent(eventId)}/admitir`, {
+      method: "POST", body: JSON.stringify({ cedula, puesto: "Registro web" }),
     }),
   checkInGuest: (id: string, sesionId?: string, dia?: string) =>
     api<{ updated: boolean; llegada: string }>(`/guests/${id}/check-in`, {

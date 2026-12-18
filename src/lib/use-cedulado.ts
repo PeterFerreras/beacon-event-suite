@@ -90,10 +90,12 @@ export function useCedulado(userId: string | undefined, eventId: string, allowed
         setLoaded({ scope, state: queued.state });
         const next = await sync(false);
         const receipt = next?.results.find(({ id }) => id === queued.id);
-        if (receipt?.status === "entrada_autorizada") toast.success("Entrada confirmada por el servidor.");
-        else if (receipt) toast.error("El servidor rechazó la validación. Solicita revisión.");
+        if (receipt?.status === "entrada_autorizada") toast.success("Entrada confirmada. Coloca el cintillo.");
+        else if (receipt) toast.error(receipt.status === "entrada_duplicada"
+          ? "Entrada ya registrada. No entregues otro cintillo."
+          : "El servidor rechazó la validación. Solicita revisión.");
         else if (next === null && navigator.onLine) toast.error("Autorización vencida o revocada.");
-        else toast("Validación pendiente de sincronizar.");
+        else toast("Entrada pendiente de sincronizar. Espera para colocar el cintillo.");
       } catch (error) {
         toast.error(error instanceof Error ? error.message : "No se pudo guardar la validación.");
       } finally {

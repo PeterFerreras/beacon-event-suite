@@ -152,7 +152,9 @@ async function main() {
     post("/api/cedulado/group-enroll", "", { invite: groupInvite, claim, code }, status);
   await groupEnroll(oneClaim, 403, "wrong");
   const enrollment = await groupEnroll(oneClaim);
-  assert.equal((await groupEnroll(oneClaim)).ticket, enrollment.ticket);
+  const accessOnly = await post("/api/cedulado/group-enroll", "", { invite: groupInvite, claim: oneClaim, code: groupCode, download: false });
+  assert.equal(accessOnly.ticket, null);
+  assert.equal(accessOnly.activationCode, enrollment.activationCode);
   const secondEnrollment = await groupEnroll(twoClaim);
   assert.notEqual(enrollment.activationCode, secondEnrollment.activationCode);
   await groupEnroll(token(), 409);
@@ -173,7 +175,11 @@ async function main() {
   assert.equal(groupSnapshot.eventId, "b");
   assert.equal(groupSnapshot.guests.length, 1);
   assert.equal(await post("/api/cedulado/download", "", new URLSearchParams({ ticket: enrollment.ticket })), "Synthetic APK fixture");
-  assert.equal((await groupEnroll(oneClaim)).ticket, null);
+  const updateEnrollment = await groupEnroll(oneClaim);
+  assert.equal(updateEnrollment.activationCode, enrollment.activationCode);
+  assert.notEqual(updateEnrollment.ticket, enrollment.ticket);
+  await post("/api/cedulado/download", "", new URLSearchParams({ ticket: enrollment.ticket }), 403);
+  assert.equal(await post("/api/cedulado/download", "", new URLSearchParams({ ticket: updateEnrollment.ticket })), "Synthetic APK fixture");
   await request(base, adminPath("b") + "/groups/fixture-group", "DELETE", admin.token);
   await groupEnroll(oneClaim, 403);
   await sync(groupDevice, [], 403);

@@ -1,6 +1,10 @@
 <?php
 declare(strict_types=1);
 
+function employee_party_event(?string $id): bool {
+    return $id === 'ev_f4b5fd3b9632dda9';
+}
+
 function event_access_document(mixed $value): ?string {
     if (!is_string($value) || !preg_match('/^[0-9\s.\-]+$/D', $value)) return null;
     $digits = preg_replace('/\D/', '', $value);
@@ -46,9 +50,13 @@ function event_access_record(Database $db, array $event, array $sessions, string
         }
     }
     $guests = $db->all("SELECT * FROM guests WHERE event_id=? AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(document_id,'-',''),' ',''),'.',''),CHAR(9),''),CHAR(10),''),CHAR(13),'')=? FOR UPDATE", [$event['id'],$document]);
-    if (!$guests) return [404, ['codigo'=>'sin_invitacion','error'=>'Esta cédula no está invitada a este evento.']];
+    if (!$guests) return [404, ['codigo'=>'sin_invitacion','error'=>employee_party_event($event['id']) ? 'La cédula no figura en la nómina del evento.' : 'Esta cédula no está invitada a este evento.']];
     if (count($guests) !== 1) return [409, ['codigo'=>'invitado_duplicado','error'=>'La cédula está repetida. Solicita revisión.']];
     $guest = $guests[0];
+    if (employee_party_event($event['id']) &&
+        (!empty($guest['is_walk_in']) || !$db->one('SELECT guest_id FROM event_employee_roster WHERE guest_id=?', [$guest['id']]))) {
+        return [404, ['codigo'=>'sin_invitacion','error'=>'La cédula no figura en la nómina del evento.']];
+    }
     if ($partyInvite && $partyInvite['guest_id'] !== $guest['id']) {
         return [409, ['codigo'=>'otra_fiesta','error'=>'La invitación no corresponde a esta fiesta.']];
     }

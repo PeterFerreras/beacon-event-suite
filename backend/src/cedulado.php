@@ -159,7 +159,12 @@ function cedulado_issue(Database $db, array $data, bool $download, ?array $user 
 function cedulado_directory(Database $db, array $event, ?array $party): array {
     $params = [$event['id']];
     $join = $party === null ? '' : ' JOIN party_invites p ON p.guest_id=g.id JOIN event_sessions s ON s.id=p.session_id AND s.event_id=g.event_id';
-    $rows = $db->all("SELECT g.id,g.name,g.document_id,g.confirmation,g.arrival_at".($party === null ? '' : ',s.session_date,s.starts_at,s.ends_at')."
+    $employeeFields = '';
+    if (employee_party_event($event['id'])) {
+        $join .= ' JOIN event_employee_roster er ON er.guest_id=g.id';
+        $employeeFields = ', er.direction, er.department';
+    }
+    $rows = $db->all("SELECT g.id,g.name,g.document_id,g.confirmation,g.arrival_at".$employeeFields.($party === null ? '' : ',s.session_date,s.starts_at,s.ends_at')."
         FROM guests g$join WHERE g.event_id=? ORDER BY g.name,g.id", $params);
     $directory = [];
     foreach ($rows as $row) {
@@ -175,9 +180,20 @@ function cedulado_directory(Database $db, array $event, ?array $party): array {
         if ($party !== null) {
             $guest['window'] = cedulado_windows($event,[$row])[0] ?? [];
         }
+        if (employee_party_event($event['id'])) {
+            $guest['direction'] = $row['direction'];
+            $guest['department'] = $row['department'];
+        }
         $directory[$document] = $guest;
     }
     return array_values($directory);
+}
+
+function cedulado_preview_window(?array $group, string $eventId, array $windows): ?array {
+    if (($group['id'] ?? null) !== 'cg_fiesta_ac6ddbdb1e' || $eventId !== 'ev_f4b5fd3b9632dda9' || !$windows) return null;
+    $start = (int)($group['preparation_starts_at'] ?? 0);
+    $end = min(array_column($windows, 0));
+    return $start > 0 && $start < $end ? [$start, $end] : null;
 }
 
 function cedulado_attempt(array $attempt): bool {
@@ -206,6 +222,7 @@ function cedulado_sync(Database $db, ?string $hash, array $attempts, bool $inclu
         $operator = ['id'=>$device['id'],'name'=>'CedulaDO · '.$device['label']];
         $authorizationExpiry = (int)$device['expires_at'];
         $preparing = false;
+        $group = null;
         if ($device['web_user_id'] !== null) {
             $webUser = $db->one('SELECT u.id,u.name,u.email,u.role,u.active,UNIX_TIMESTAMP(s.expires_at) AS session_expiry FROM users u JOIN auth_sessions s ON s.user_id=u.id WHERE u.id=? AND u.active=1 AND s.id=? AND s.expires_at>NOW()',[$device['web_user_id'],$device['web_session_id']]);
             $webUser = $webUser ? enrich_user_access($db,$webUser) : null;
@@ -227,6 +244,9 @@ function cedulado_sync(Database $db, ?string $hash, array $attempts, bool $inclu
         $windows = cedulado_windows($event,$party ?? $sessions);
         $expiry = cedulado_expiry($event,$windows,$authorizationExpiry);
         if ($now >= $expiry) { Response::error('Autorización vencida.',403); return; }
+        $preview = cedulado_preview_window($group, $event['id'], $windows);
+        $testing = $preview !== null && $now >= $preview[0] && $now < $preview[1];
+        $previewGuests = null;
         $results = [];
         foreach ($attempts as $attempt) {
             $receipt = $db->one('SELECT outcome FROM cedulado_receipts WHERE device_id=? AND request_id=?',
@@ -237,12 +257,18 @@ function cedulado_sync(Database $db, ?string $hash, array $attempts, bool $inclu
             }
             $claimed = $attempt['time'];
             $outcome = 'fuera_de_vigencia';
-            if (!$preparing && $now < (int)$device['lease_until'] && $claimed >= max((int)$device['created_at'],$now-CEDULADO_LEASE_SECONDS)
+            if ($now < (int)$device['lease_until'] && $claimed >= max((int)$device['created_at'],$now-CEDULADO_LEASE_SECONDS)
                 && $claimed < min($expiry,(int)$device['lease_until']) && $claimed <= $now) {
-                $localTime = event_time()->setTimestamp($claimed);
-                [, $result] = event_access_record($db,$event,$sessions,event_access_document($attempt['document']),
-                    $device['label'],$operator,$localTime,$party);
-                $outcome = $result['codigo'];
+                $document = event_access_document($attempt['document']);
+                if ($preview !== null && $claimed >= $preview[0] && $claimed < $preview[1]) {
+                    $previewGuests ??= array_column(cedulado_directory($db,$event,$party), 'status', 'document');
+                    $status = $previewGuests[$document] ?? 'sin_invitacion';
+                    $outcome = $status === 'elegible' ? 'validacion_de_prueba' : $status;
+                } elseif (!$preparing) {
+                    $localTime = event_time()->setTimestamp($claimed);
+                    [, $result] = event_access_record($db,$event,$sessions,$document,$device['label'],$operator,$localTime,$party);
+                    $outcome = $result['codigo'];
+                }
             }
             $db->execute('INSERT INTO cedulado_receipts (device_id,request_id,outcome,received_at) VALUES (?,?,?,?)',
                 [$device['id'],$attempt['id'],$outcome,$now]);
@@ -251,13 +277,22 @@ function cedulado_sync(Database $db, ?string $hash, array $attempts, bool $inclu
         // Keep a prepared installation usable overnight without storing a guest directory.
         $until = $preparing ? $expiry : min($expiry,$now+CEDULADO_LEASE_SECONDS);
         $db->execute('UPDATE cedulado_devices SET last_sync=?,lease_until=? WHERE id=?',[$now,$until,$device['id']]);
-        $directory = $preparing ? [] : ($includeDirectory ? cedulado_directory($db,$event,$party) : null);
+        $directory = $preparing && !$testing ? [] : ($includeDirectory ? cedulado_directory($db,$event,$party) : null);
+        if ($testing) {
+            array_unshift($windows, $preview);
+            if ($directory !== null && $party !== null) {
+                foreach ($directory as &$guest) {
+                    if (!empty($guest['window'])) $guest['window'][0] = $preview[0];
+                }
+                unset($guest);
+            }
+        }
         $pdo->commit();
         Response::json([
             'eventId'=>$event['id'],'eventName'=>$event['name'],'deviceId'=>$device['id'],
             'startsOn'=>$event['starts_on'],'endsOn'=>$event['ends_on'],
             'serverTime'=>$now,'expiresAt'=>$until,'authorizationEndsAt'=>$expiry,'windows'=>$windows,
-            'guests'=>$directory,'results'=>$results,
+            'guests'=>$directory,'results'=>$results,'preview'=>$testing,
         ]);
     } finally {
         if ($pdo->inTransaction()) $pdo->rollBack();
@@ -304,10 +339,53 @@ function cedulado_download(Database $db): void {
     }
 }
 
+function cedulado_update(Database $db, bool $download): void {
+    $authorization = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
+    $token = preg_match('/^Bearer ([0-9a-f]{64})$/D', $authorization, $parts) ? cedulado_token($parts[1]) : null;
+    $now = time();
+    if (!$token || !$db->one(
+        "SELECT d.id FROM cedulado_devices d JOIN cedulado_codes c ON c.id=d.code_id JOIN events e ON e.id=d.event_id
+         WHERE d.token_hash=? AND d.expires_at>? AND d.revoked_at IS NULL
+         AND c.revoked_at IS NULL AND c.expires_at>? AND e.status='activo'",
+        [$token,$now,$now]
+    )) { Response::error('Autorización inválida o vencida.',401); return; }
+    $apk = cedulado_apk(true);
+    $manifest = $apk ? dirname($apk).DIRECTORY_SEPARATOR.'CedulaDO-Operativa.update.json' : '';
+    $data = $manifest && is_file($manifest) ? json_decode((string)file_get_contents($manifest),true) : null;
+    if (!is_array($data) || !is_int($data['versionCode'] ?? null) || !is_string($data['versionName'] ?? null)
+        || !preg_match('/^[a-f0-9]{64}$/D', $data['sha256'] ?? '')) {
+        Response::error('No hay una actualización publicada.',404); return;
+    }
+    if (!$download) {
+        Response::json(['versionCode'=>$data['versionCode'],'versionName'=>$data['versionName'],
+            'sha256'=>$data['sha256'],'mandatory'=>($data['mandatory'] ?? false) === true]);
+        return;
+    }
+    $stream = fopen($apk, 'rb');
+    if (!$stream) { Response::error('La actualización no está disponible.',503); return; }
+    try {
+        $digest = hash_init('sha256');
+        hash_update_stream($digest,$stream);
+        if (!hash_equals($data['sha256'],hash_final($digest)) || !rewind($stream)) {
+            Response::error('La actualización no está disponible.',503); return;
+        }
+        header('Content-Type: application/vnd.android.package-archive');
+        header('Content-Disposition: attachment; filename="CedulaDO.apk"');
+        header('Content-Length: '.fstat($stream)['size']);
+        header('X-Content-Type-Options: nosniff');
+        fpassthru($stream);
+    } finally {
+        fclose($stream);
+    }
+}
+
 function cedulado_route(Database $db, string $method, string $path): bool {
     if (!str_starts_with($path,'/api/cedulado/')) return false;
     header('Cache-Control: no-store');
     header('Referrer-Policy: no-referrer');
+    if ($method === 'GET' && in_array($path,['/api/cedulado/update','/api/cedulado/update-apk'],true)) {
+        cedulado_update($db,$path === '/api/cedulado/update-apk'); return true;
+    }
     if ($method === 'POST') {
         if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 32000) {
             Response::error('Solicitud demasiado grande.',413); return true;

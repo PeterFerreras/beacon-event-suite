@@ -32,9 +32,7 @@ function DownloadCedulado() {
     if (value && /^[a-f0-9]{64}$/.test(value)) setInvite(value);
   }, []);
 
-  async function download(event: FormEvent) {
-    event.preventDefault();
-    if (!window.confirm("¿Descargar la aplicación CedulaDO para Android?")) return;
+  async function requestAccess(shouldDownload: boolean) {
     setBusy(true);
     setMessage("");
     try {
@@ -45,7 +43,7 @@ function DownloadCedulado() {
           Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, "0")).join("");
         localStorage.setItem(storageKey, claim);
         const result = await api<GroupEnrollment>("/cedulado/group-enroll", {
-          method: "POST", cache: "no-store", body: JSON.stringify({ invite, claim, code }),
+          method: "POST", cache: "no-store", body: JSON.stringify({ invite, claim, code, download: shouldDownload }),
         });
         setEnrollment(result);
         ticket = result.ticket;
@@ -54,13 +52,14 @@ function DownloadCedulado() {
           method: "POST", cache: "no-store", body: JSON.stringify({ code }),
         }));
       }
-      setCode("");
-      if (!ticket) { setMessage("La descarga de este teléfono ya se inició."); return; }
+      if (!invite) setCode("");
+      if (!shouldDownload) return;
+      if (!ticket) { setMessage("Vuelve a solicitar la descarga desde este navegador."); return; }
       const response = await fetch(`${API_URL}/cedulado/download`, {
         method: "POST", cache: "no-store", body: new URLSearchParams({ ticket }),
       });
       if (!response.ok || !response.headers.get("Content-Type")?.startsWith("application/vnd.android.package-archive")) {
-        throw new Error("La descarga no está disponible. Solicita un nuevo código.");
+        throw new Error("No se pudo iniciar la descarga. Vuelve a pulsar Descargar o actualizar APK.");
       }
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
@@ -88,13 +87,19 @@ function DownloadCedulado() {
               : "Introduce el código de descarga de Registro de Eventos."}
           </p>
         </div>
-        <form onSubmit={(event) => void download(event)} className="space-y-3">
+        <form onSubmit={(event: FormEvent) => {
+          event.preventDefault();
+          void requestAccess(!invite);
+        }} className="space-y-3">
           <Label htmlFor="download-code">{invite ? "Clave del grupo" : "Código de descarga"}</Label>
           <Input id="download-code" type="password" autoComplete="off" value={code}
-            onChange={(event) => setCode(invite ? event.target.value.slice(0, 64)
-              : event.target.value.toUpperCase().replace(/[^A-F0-9]/g, "").slice(0, 20))} required />
+            onChange={(event) => {
+              setEnrollment(null);
+              setCode(invite ? event.target.value.slice(0, 64)
+                : event.target.value.toUpperCase().replace(/[^A-F0-9]/g, "").slice(0, 20));
+            }} required />
           <Button type="submit" disabled={busy || (invite ? !code.trim() : code.length !== 20)} className="w-full">
-            {busy ? "Descargando…" : "Descargar APK"}
+            {busy ? "Cargando…" : invite ? "Ver código de activación" : "Descargar APK"}
           </Button>
         </form>
         {enrollment && <div className="space-y-2 rounded-md border p-3 text-sm">
@@ -108,6 +113,9 @@ function DownloadCedulado() {
           {enrollment.activationStartsAt < enrollment.directoryStartsAt && <p>Abre la app con internet y sincroniza el listado a partir de {new Date(enrollment.directoryStartsAt * 1000).toLocaleString("es-DO", {
             timeZone: "America/Santo_Domingo", dateStyle: "medium", timeStyle: "short",
           })} (hora de Santo Domingo).</p>}
+          <Button type="button" className="w-full" disabled={busy}
+            onClick={() => void requestAccess(true)}>Descargar o actualizar APK</Button>
+          <p>Si ya activaste CedulaDO, instala la actualización sobre la versión anterior para conservar el acceso.</p>
           <Button type="button" variant="outline" onClick={() => {
             void navigator.clipboard.writeText(enrollment.activationCode).then(
               () => setMessage("Código de activación copiado."),
